@@ -37,6 +37,10 @@ import report_model
 import spectrum_frames as _sf
 import spatial_frames as _spf
 import signal_nav as _sn
+# ===== V2 受控编排（唐苗新增）：工具注册表 + 编排器 + 证据存储，默认开关关闭，不影响 V1 =====
+import tool_registry
+from tool_registry import build_empty_registry, ToolContext
+from orchestrator import Orchestrator
 # 【已移除】from realtime_simulator import start_realtime_service, get_incremental_data, DATA_COLUMNS
 #   B-1 删除 /api/data/realtime 接口后，这三个符号在本文件中的使用数均为 0，
 #   这行 import 已无意义；先删导入、再删 realtime_simulator.py（否则删文件会 ModuleNotFoundError）。
@@ -2642,6 +2646,62 @@ TOOLS = {
 }
 
 
+# ============ V2 工具注册表 + 受控编排器（唐苗新增，与上面 TOOLS 并存）============
+# 注册表只放元数据；这里把现有工具函数包成统一签名 (context, args) -> dict 后绑定，
+# 屏蔽 V1 各工具入参不一致的问题。runner 内部全部复用现有函数，不重复实现业务逻辑。
+v2_registry = build_empty_registry()
+
+
+def _v2_runner_query_kpi(ctx: ToolContext, args: dict) -> dict:
+    return tool_query_kpi(ctx.scenario, ctx.window_start, ctx.window_end,
+                          args.get("ap_id"), args.get("user_id"))
+
+
+def _v2_runner_fault_diagnosis(ctx: ToolContext, args: dict) -> dict:
+    return tool_fault_diagnosis(ctx.scenario, ctx.window_start, ctx.window_end,
+                                args.get("ap_id"), message=ctx.message,
+                                user_id=args.get("user_id"))
+
+
+def _v2_runner_user_experience(ctx: ToolContext, args: dict) -> dict:
+    return tool_user_experience(ctx.scenario, ctx.window_start, ctx.window_end,
+                                args.get("user_id"), ctx.message,
+                                ap_id=args.get("ap_id"))
+
+
+def _v2_runner_heatmap(ctx: ToolContext, args: dict) -> dict:
+    return tool_heatmap(ctx.scenario, ctx.window_start, ctx.window_end)
+
+
+def _v2_runner_topology(ctx: ToolContext, args: dict) -> dict:
+    return tool_topology(ctx.scenario, ctx.window_start, ctx.window_end)
+
+
+def _v2_runner_forecast(ctx: ToolContext, args: dict) -> dict:
+    return tool_forecast(ctx.scenario, ctx.window_start, ctx.window_end, ctx.message)
+
+
+def _v2_runner_chat(ctx: ToolContext, args: dict) -> dict:
+    return tool_chat(ctx.scenario, ctx.window_start, ctx.window_end, question=ctx.message)
+
+
+v2_registry.bind_runner("query_kpi", _v2_runner_query_kpi)
+v2_registry.bind_runner("fault_diagnosis", _v2_runner_fault_diagnosis)
+v2_registry.bind_runner("user_experience", _v2_runner_user_experience)
+v2_registry.bind_runner("get_heatmap", _v2_runner_heatmap)
+v2_registry.bind_runner("get_topology", _v2_runner_topology)
+v2_registry.bind_runner("forecast", _v2_runner_forecast)
+v2_registry.bind_runner("chat", _v2_runner_chat)
+
+# 编排器实例（注册表已全部绑定）
+v2_orchestrator = Orchestrator(v2_registry)
+
+
+def _v2_orchestrator_enabled() -> bool:
+    """V2 总开关，默认关闭；置 1/true/on/yes 启用，出问题可随时切回 V1。"""
+    return os.getenv("NETTUNE_V2_ORCHESTRATOR", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
 # 说明：ENABLE_LLM 已上移到文件顶部配置区（那里定义了环境变量 NETTUNE_ENABLE_LLM 开关）。
 
 
@@ -2889,6 +2949,50 @@ def agent_chat(req: ChatRequest):
         # 4.2 仍缺窗口 → 动态最近 24h
         if not req.window_start or not req.window_end:
             req.window_start, req.window_end = _default_window(scenario)
+    # ===== 3.4 V2 受控编排（开关 NETTUNE_V2_ORCHESTRATOR，默认关）=====
+    # 启用且编排器能给出结论/澄清时，直接返回带证据链的结果；status=degraded（模型不可用）
+    # 时不 return，自动落到下面 V1 原有链路，保证演示不掉链。
+    if _v2_orchestrator_enabled():
+        v2_ctx = ToolContext(scenario=scenario, window_start=req.window_start,
+                             window_end=req.window_end, message=req.message)
+        v2_out = v2_orchestrator.run(req.message, v2_ctx)
+        if v2_out.get("status") != "degraded":
+            v2_data = {
+                "kind": "orchestrated",
+                "reply": v2_out.get("answer") or v2_out.get("clarify_question") or "",
+                "v2_status": v2_out.get("status"),       # finished / clarify
+                "evidence": v2_out.get("evidence", []),  # 证据链（分析过程面板用）
+                "orchestration": {
+                    "run_id": v2_out.get("run_id"),
+                    "tool_calls": v2_out.get("tool_calls"),
+                    "degrade_reason": v2_out.get("degrade_reason"),
+                },
+                "configRevision": sim_config.revision(),
+                "configVersionId": (sim_config.current() or {}).get("id"),
+                "dataSource": "simulation" if sim_config.current() else "raw",
+                "multi_turn": {
+                    "session_id": req.session_id,
+                    "turns": len(_SESSIONS.get(req.session_id, [])) + 1,
+                    "inherited": inherited,
+                    "session_new": bool(session_is_new),
+                },
+                "intent_debug": {
+                    "intent": "v2_orchestrator",
+                    "source": "llm_orchestrator",
+                    "degrade_reason": v2_out.get("degrade_reason"),
+                    "rule_hit": hit,
+                    "llm_enabled": bool(ENABLE_LLM),
+                    "message": req.message,
+                },
+            }
+            _remember_turn(req.session_id, {
+                "question": req.message, "intent": "v2_orchestrator", "scenario": scenario,
+                "window_start": req.window_start, "window_end": req.window_end,
+                "ap_id": params.get("ap_id"), "user_id": params.get("user_id"),
+                "time_range": params.get("time_range"),
+            })
+            return {"code": 0, "message": "success", "data": v2_data}
+
     # 3.5 工具链编排（阶段2）：复合问法先试编排，命中则跳过单工具分发
     chain_result = _plan_chain(req, scenario, params)
     # 3.6 用户维度优先：问题里指定了具体用户（UE-xx）时，走**用户级**分析，
