@@ -60,6 +60,94 @@ class TestDynamicOrchestrator(unittest.TestCase):
         with self.assertRaises(ValueError):
             obj.run(" ")
 
+    def test_evidence_recorded_after_tool_execution(self):
+        decisions = iter([
+            {
+                "type": "tool_call",
+                "tool": "query_kpi",
+                "arguments": {"scenario": "校园"}
+            },
+            {
+                "type": "final",
+                "answer": "校园 KPI 查询完成，依据 E001。"
+            },
+        ])
+
+        obj = DynamicOrchestrator(
+            self.registry,
+            lambda payload: next(decisions)
+        )
+
+        result = obj.run("查询校园 KPI")
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(len(result["evidence"]), 1)
+        self.assertEqual(
+            result["evidence"][0]["evidence_id"], "E001"
+        )
+        self.assertEqual(
+            result["evidence"][0]["tool_name"], "query_kpi"
+        )
+
+    def test_evidence_available_to_next_planner_call(self):
+        observed = []
+
+        def planner(payload):
+            observed.append(payload)
+
+            if payload["step"] == 1:
+                return {
+                    "type": "tool_call",
+                    "tool": "query_kpi",
+                    "arguments": {"scenario": "校园"}
+                }
+
+            return {
+                "type": "final",
+                "answer": "分析完成"
+            }
+
+        obj = DynamicOrchestrator(self.registry, planner)
+        result = obj.run("查询校园 KPI")
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(len(observed), 2)
+        self.assertEqual(len(observed[1]["evidence"]), 1)
+        self.assertEqual(
+            observed[1]["evidence"][0]["evidence_id"], "E001"
+        )
+
+    def test_evidence_summary(self):
+        decisions = iter([
+            {
+                "type": "tool_call",
+                "tool": "query_kpi",
+                "arguments": {"scenario": "校园"}
+            },
+            {
+                "type": "final",
+                "answer": "查询完成"
+            },
+        ])
+
+        obj = DynamicOrchestrator(
+            self.registry,
+            lambda payload: next(decisions)
+        )
+
+        result = obj.run("查询校园 KPI")
+
+        self.assertEqual(
+            result["evidence_summary"]["total"], 1
+        )
+        self.assertEqual(
+            result["evidence_summary"]["successful"], 1
+        )
+        self.assertEqual(
+            result["evidence_summary"]["failed"], 0
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()

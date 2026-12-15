@@ -1,91 +1,212 @@
-"""V2 动态工具编排器（模型无关核心）。"""
+
+"""AI-NetTune V2：动态工具编排器与证据管理集成。"""
+
 from __future__ import annotations
+
 from typing import Any, Callable
+
 from .executor import ToolExecutor
 from .registry import ToolRegistry
+from .evidence import EvidenceManager
+
 
 Planner = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 class DynamicOrchestrator:
-    """根据 planner 的动态决策循环调用工具。"""
+    """动态调用工具，并自动记录每次工具执行证据。"""
 
-    def __init__(self, registry: ToolRegistry, planner: Planner, *,
-                 allowed_tools: list[str] | None = None, max_steps: int = 6):
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        planner: Planner,
+        *,
+        allowed_tools: list[str] | None = None,
+        max_steps: int = 6,
+    ):
         if max_steps < 1:
             raise ValueError("max_steps 必须大于等于 1")
+
         self.registry = registry
         self.executor = ToolExecutor(registry)
         self.planner = planner
-        registered = {spec.name for spec in registry.list_tools()}
+
+        registered = {
+            spec.name for spec in registry.list_tools()
+        }
+
         # 默认不开放 chat，避免普通对话入口递归调用。
-        self.allowed_tools = set(allowed_tools) if allowed_tools is not None else registered - {"chat", "tool_chat"}
+        self.allowed_tools = (
+            set(allowed_tools)
+            if allowed_tools is not None
+            else registered - {"chat", "tool_chat"}
+        )
+
         unknown = self.allowed_tools - registered
         if unknown:
-            raise ValueError(f"允许列表包含未注册工具：{sorted(unknown)}")
+            raise ValueError(
+                f"允许列表包含未注册工具：{sorted(unknown)}"
+            )
+
         self.max_steps = max_steps
 
-    def run(self, user_request: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    def run(
+        self,
+        user_request: str,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+
         if not isinstance(user_request, str) or not user_request.strip():
             raise ValueError("user_request 不能为空")
 
-        history = []
+        history: list[dict[str, Any]] = []
+        evidence_manager = EvidenceManager()
+
         available_tools = []
+
         for spec in self.registry.list_tools():
-            if spec.name in self.allowed_tools:
-                available_tools.append({
-                    "name": spec.name,
-                    "description": spec.description,
-                    "parameters": [
-                        {"name": p.name, "annotation": p.annotation,
-                         "required": p.required, "default": p.default}
-                        for p in spec.parameters
-                    ],
-                })
+            if spec.name not in self.allowed_tools:
+                continue
+
+            available_tools.append({
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": [
+                    {
+                        "name": p.name,
+                        "annotation": p.annotation,
+                        "required": p.required,
+                        "default": p.default,
+                    }
+                    for p in spec.parameters
+                ],
+            })
+
+        def build_response(
+            status: str,
+            answer: str | None = None,
+            error: str | None = None,
+        ) -> dict[str, Any]:
+            """统一构造编排结果，确保所有出口都包含证据。"""
+
+            return {
+                "status": status,
+                "answer": answer,
+                "steps": history,
+                "tool_calls": sum(
+                    item.get("type") == "tool_result"
+                    for item in history
+                ),
+                "evidence": evidence_manager.list_evidence(),
+                "evidence_summary": evidence_manager.summary(),
+                "error": error,
+            }
 
         for step in range(1, self.max_steps + 1):
+
+            # 每轮都向模型提供历史记录和结构化证据。
             payload = {
                 "user_request": user_request,
                 "context": context or {},
                 "history": list(history),
+                "evidence": evidence_manager.list_evidence(),
+                "evidence_summary": evidence_manager.summary(),
                 "available_tools": available_tools,
                 "step": step,
                 "max_steps": self.max_steps,
             }
+
             try:
                 decision = self.planner(payload)
+
             except Exception as exc:
-                return {"status": "error", "answer": None, "steps": history,
-                        "error": f"planner 执行失败：{type(exc).__name__}: {exc}"}
+                return build_response(
+                    "error",
+                    error=(
+                        f"planner 执行失败："
+                        f"{type(exc).__name__}: {exc}"
+                    ),
+                )
 
             if not isinstance(decision, dict):
-                return {"status": "error", "answer": None, "steps": history,
-                        "error": "planner 返回值必须是字典"}
+                return build_response(
+                    "error",
+                    error="planner 返回值必须是字典",
+                )
 
-            kind = decision.get("type")
-            if kind == "final":
+            decision_type = decision.get("type")
+
+            # 模型决定结束。
+            if decision_type == "final":
+
                 answer = decision.get("answer")
+
                 if not isinstance(answer, str) or not answer.strip():
-                    return {"status": "error", "answer": None, "steps": history,
-                            "error": "final 决策缺少有效 answer"}
-                return {"status": "success", "answer": answer, "steps": history,
-                        "tool_calls": sum(x["type"] == "tool_result" for x in history)}
+                    return build_response(
+                        "error",
+                        error="final 决策缺少有效 answer",
+                    )
 
-            if kind != "tool_call":
-                return {"status": "error", "answer": None, "steps": history,
-                        "error": "决策类型必须为 tool_call 或 final"}
+                return build_response(
+                    "success",
+                    answer=answer.strip(),
+                )
 
-            name = decision.get("tool")
-            args = decision.get("arguments", {})
-            if not isinstance(name, str) or name not in self.allowed_tools:
-                return {"status": "error", "answer": None,
-                        "steps": history,
-                        "error": f"拒绝调用未授权工具：{name}"}
+            # 模型决定调用工具。
+            if decision_type != "tool_call":
+                return build_response(
+                    "error",
+                    error="决策类型必须为 tool_call 或 final",
+                )
 
-            result = self.executor.execute(name, args)
-            history.append({"type": "tool_result", "tool": name,
-                            "arguments": args, "result": result.to_dict()})
+            tool_name = decision.get("tool")
+            arguments = decision.get("arguments", {})
 
-        return {"status": "max_steps_reached", "answer": None,
-                "steps": history,
-                "error": f"达到最大决策步数（{self.max_steps}），未生成最终答复"}
+            if (
+                not isinstance(tool_name, str)
+                or tool_name not in self.allowed_tools
+            ):
+                history.append({
+                    "type": "tool_rejected",
+                    "tool": tool_name,
+                    "error": "工具未注册或不在允许调用列表中",
+                })
+
+                return build_response(
+                    "error",
+                    error=f"拒绝调用未授权工具：{tool_name}",
+                )
+
+            # 执行真实工具。
+            result = self.executor.execute(
+                tool_name,
+                arguments,
+            )
+
+            result_dict = result.to_dict()
+
+            # 每次工具执行后立即登记证据，包括失败结果。
+            evidence_record = evidence_manager.add_tool_result(
+                step=step,
+                tool_name=tool_name,
+                arguments=arguments,
+                result=result_dict,
+            )
+
+            # 保留原有 history 结构，增加证据编号。
+            history.append({
+                "type": "tool_result",
+                "tool": tool_name,
+                "arguments": arguments,
+                "result": result_dict,
+                "evidence_id": evidence_record["evidence_id"],
+            })
+
+        # 达到最大决策次数，不伪造最终答案。
+        return build_response(
+            "max_steps_reached",
+            error=(
+                f"达到最大决策步数（{self.max_steps}），"
+                "未生成最终答复"
+            ),
+        )
