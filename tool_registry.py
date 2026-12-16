@@ -13,6 +13,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+# V2 方向二（唐苗新增）：注册检验编号来自 hypothesis_verifier（纯标准库模块，无循环导入）
+import hypothesis_verifier
+
 # ===== 统一运行上下文：无论哪个工具，公共环境都从这里取 =====
 @dataclass
 class ToolContext:
@@ -68,6 +71,21 @@ SCHEMA_USER_EXPERIENCE = object_schema(
 SCHEMA_HEATMAP = object_schema({"metric": FIELD_METRIC})
 SCHEMA_EMPTY = object_schema({})
 SCHEMA_FORECAST = object_schema({"ap_id": FIELD_AP_ID})
+# V2 方向二：注册检验工具。test_id 只能从已注册枚举里选（模型不能自造检验/阈值）
+SCHEMA_RUN_REGISTERED_TEST = object_schema({
+    "test_id": {
+        "type": "string",
+        "enum": hypothesis_verifier.test_ids(),
+        "description": "已注册检验编号（" + hypothesis_verifier.tests_brief() + "）",
+    },
+    "ap_id": FIELD_AP_ID,
+    "user_id": FIELD_USER_ID,
+    "statement": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "候选原因命题（可选，仅回显留痕；不参与判据）",
+    },
+}, required=("test_id",))
 
 
 @dataclass
@@ -265,6 +283,15 @@ def build_empty_registry() -> ToolRegistry:
             name="chat",
             description="闲聊、概念解释或无法判断时的兜底回答",
             param_schema=SCHEMA_EMPTY,
+        ),
+        # V2 方向二（唐苗新增）：多假设核查工具——对候选原因做注册检验，四态由程序算，模型不能自定阈值
+        ToolSpec(
+            name="run_registered_test",
+            description=("候选原因核查（假设检验）：给定已注册检验 test_id 与对象（ap_id/user_id），"
+                         "由程序按固定判据算出 supported/refuted/inconclusive 及支持/反驳证据，"
+                         "用于逐条验证候选原因是否成立；每次核查一条假设，多条候选原因分多次调用；"
+                         "判据不由模型自定义。检验清单：" + hypothesis_verifier.tests_brief()),
+            param_schema=SCHEMA_RUN_REGISTERED_TEST,
         ),
     ]
     for spec in specs:

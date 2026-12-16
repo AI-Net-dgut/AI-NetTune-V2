@@ -41,6 +41,8 @@ import signal_nav as _sn
 import tool_registry
 from tool_registry import build_empty_registry, ToolContext
 from orchestrator import Orchestrator
+# V2 方向二（唐苗新增）：多假设核查——注册检验 + 四态判定（纯标准库，不依赖 main）
+import hypothesis_verifier
 # 【已移除】from realtime_simulator import start_realtime_service, get_incremental_data, DATA_COLUMNS
 #   B-1 删除 /api/data/realtime 接口后，这三个符号在本文件中的使用数均为 0，
 #   这行 import 已无意义；先删导入、再删 realtime_simulator.py（否则删文件会 ModuleNotFoundError）。
@@ -2685,6 +2687,32 @@ def _v2_runner_chat(ctx: ToolContext, args: dict) -> dict:
     return tool_chat(ctx.scenario, ctx.window_start, ctx.window_end, question=ctx.message)
 
 
+def _v2_runner_run_registered_test(ctx: ToolContext, args: dict) -> dict:
+    """V2 方向二：多假设核查工具。复用 filter_rows 取该窗口/对象的真实采样，
+    交给 hypothesis_verifier 按注册判据算四态（supported/refuted/inconclusive）；
+    取数、判据、状态计算都在后端，模型只负责提出假设和选择 test_id。"""
+    ap_filter = (_normalize_ap(args.get("ap_id")) or None) if args.get("ap_id") else None
+    user_filter = _normalize_ue(args.get("user_id")) or None
+    rows = filter_rows(ctx.scenario, ctx.window_start, ctx.window_end, ap_filter, user_filter)
+    store = hypothesis_verifier.HypothesisStore()
+    rec = store.propose(
+        args.get("statement") or f"按「{args.get('test_id')}」检验该对象是否成立",
+        str(args.get("test_id") or ""),
+        params={"ap_id": ap_filter, "user_id": user_filter},
+        obj=user_filter or ap_filter or "整网",
+        window={"start": ctx.window_start, "end": ctx.window_end},
+    )
+    store.verify(rec.hypothesis_id, rows)
+    hypothesis = store.get(rec.hypothesis_id).to_dict()
+    return {
+        "reply": hypothesis_verifier.format_reply(hypothesis),
+        "intent": "run_registered_test",
+        "hypothesis": hypothesis,
+        "query_ref": {"scenario": ctx.scenario, "ap_id": ap_filter, "user_id": user_filter,
+                      "start_time": ctx.window_start, "end_time": ctx.window_end},
+    }
+
+
 v2_registry.bind_runner("query_kpi", _v2_runner_query_kpi)
 v2_registry.bind_runner("fault_diagnosis", _v2_runner_fault_diagnosis)
 v2_registry.bind_runner("user_experience", _v2_runner_user_experience)
@@ -2692,6 +2720,7 @@ v2_registry.bind_runner("get_heatmap", _v2_runner_heatmap)
 v2_registry.bind_runner("get_topology", _v2_runner_topology)
 v2_registry.bind_runner("forecast", _v2_runner_forecast)
 v2_registry.bind_runner("chat", _v2_runner_chat)
+v2_registry.bind_runner("run_registered_test", _v2_runner_run_registered_test)
 
 # 编排器实例（注册表已全部绑定）
 v2_orchestrator = Orchestrator(v2_registry)

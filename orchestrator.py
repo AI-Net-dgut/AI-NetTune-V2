@@ -26,7 +26,8 @@ ORCH_SYSTEM_PROMPT = """你是无线网络智能分析平台的受控编排器�
 3. 工具返回 no_data 或证据不足时，可换工具/换对象继续核查，不要把"无数据"当成"正常"。
 4. 出现关键信息缺失（如未说明是哪个 AP/用户）且无法从上下文判断时，用 clarify 并在 clarify_question 写明要确认什么。
 5. 证据已足以回答问题时用 finish，并在 answer 中给出完整、有依据的结论（含关键证据与建议）。
-6. 输出必须是合法 JSON，不要带 Markdown 代码块标记。"""
+6. 输出必须是合法 JSON，不要带 Markdown 代码块标记。
+7. 排查异常原因时：可先用 fault_diagnosis 取得候选原因，再用 run_registered_test 逐条核查候选原因是否成立；假设的检验状态以工具返回的 status（supported/refuted/inconclusive）为准，禁止自己编造阈值或替工具下结论。"""
 
 
 class Orchestrator:
