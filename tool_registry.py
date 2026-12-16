@@ -1,13 +1,16 @@
 # tool_registry.py —— V2 工具注册表（唐苗 · 后端地基）
 # 解决的问题：main.py 现有 7 个工具函数签名各不相同（有的要 ap_id、有的要 message、有的要 question），
 # 编排器无法用统一方式调用。本模块把每个工具收敛成一份"契约"：
-#   名字 + 给模型看的说明 + 参数 JSON Schema + 一个统一 runner（在 main.py 里绑定真实函数）。
+#   名字 + 给模型看的说明 + 标准 JSON Schema（类型/必填/取值范围）+ 调用权限 + 统一 runner。
+#
+# P0 升级：参数采用标准 JSON Schema（type=object + properties + required + additionalProperties=false），
+#   模型能严格按 schema 填参；invoke 会过滤 schema 外的非法字段。
 #
 # 关键解耦：本模块**不 import main**，只定义元数据和调用流程；真实函数由 main.py 启动时
 # 通过 bind_runner 注入，从而避免"main 导入 registry、registry 又导入 main"的循环导入。
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 # ===== 统一运行上下文：无论哪个工具，公共环境都从这里取 =====
@@ -25,24 +28,54 @@ ToolRunner = Callable[[ToolContext, dict[str, Any]], dict[str, Any]]
 Summarizer = Callable[[dict[str, Any]], tuple[str, str, dict[str, Any]]]
 
 
-# ===== 可复用的参数片段（JSON Schema），模型据此知道怎么填参 =====
-PARAM_AP_ID = {
-    "ap_id": {"type": "string", "description": "AP 编号，如 AP-01；不指定则整网", "default": None},
+# ===== 字段级属性（JSON Schema property），统一复用，保证各工具口径一致 =====
+FIELD_AP_ID = {
+    "type": "string",
+    "pattern": "^AP-\\d{2}$",
+    "description": "AP 编号，如 AP-01；不指定则整网（大小写/补零由后端归一）",
 }
-PARAM_USER_ID = {
-    "user_id": {"type": "string", "description": "用户/UE 编号，如 UE-03", "default": None},
+FIELD_USER_ID = {
+    "type": "string",
+    "pattern": "^UE-\\d{2}$",
+    "description": "用户/UE 编号，如 UE-03",
 }
-PARAM_METRIC = {
-    "metric": {"type": "string", "enum": ["rsrp", "sinr", "throughput"],
-               "description": "指标类型，默认 rsrp", "default": "rsrp"},
+FIELD_METRIC = {
+    "type": "string",
+    "enum": ["rsrp", "sinr", "throughput"],
+    "default": "rsrp",
+    "description": "指标类型，默认 rsrp",
 }
+
+
+def object_schema(properties: dict[str, dict[str, Any]],
+                  required: tuple[str, ...] = ()) -> dict[str, Any]:
+    """构造标准对象 JSON Schema；additionalProperties=false 禁止模型填无关参数。"""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
+
+
+# 各工具的完整参数 Schema（P0）
+SCHEMA_QUERY_KPI = object_schema(
+    {"ap_id": FIELD_AP_ID, "user_id": FIELD_USER_ID, "metric": FIELD_METRIC})
+SCHEMA_FAULT_DIAGNOSIS = object_schema(
+    {"ap_id": FIELD_AP_ID, "user_id": FIELD_USER_ID})
+SCHEMA_USER_EXPERIENCE = object_schema(
+    {"user_id": FIELD_USER_ID, "ap_id": FIELD_AP_ID}, required=("user_id",))
+SCHEMA_HEATMAP = object_schema({"metric": FIELD_METRIC})
+SCHEMA_EMPTY = object_schema({})
+SCHEMA_FORECAST = object_schema({"ap_id": FIELD_AP_ID})
 
 
 @dataclass
 class ToolSpec:
     name: str                                  # 工具名（与 V1 TOOLS 键保持一致）
     description: str                           # 给大模型看的能力说明
-    param_schema: dict[str, Any]              # 参数 JSON Schema
+    param_schema: dict[str, Any]               # 标准 JSON Schema
+    access: str = "read"                       # 调用权限：read=只读分析；write=会变更配置
     runner: ToolRunner | None = None           # main.py 绑定的真实执行函数
     summarizer: Summarizer | None = None       # 可选自定义摘要器；不填用通用版
 
@@ -77,6 +110,46 @@ def default_summarize(result: dict[str, Any]) -> tuple[str, str, dict[str, Any]]
     return status, summary[:200], data_ref
 
 
+def _filter_args(schema: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """按 schema 只保留声明过的字段（additionalProperties=false 的落地）。"""
+    allowed = set((schema.get("properties") or {}).keys())
+    if not allowed:
+        return {}
+    return {k: v for k, v in args.items() if k in allowed}
+
+
+ENVELOPE_SCHEMA_VERSION = "v2.1"
+
+
+def build_envelope(name: str, spec: ToolSpec, context: ToolContext, args: dict[str, Any],
+                   raw: dict[str, Any], status: str, summary: str) -> dict[str, Any]:
+    """统一返回 envelope（P1）：外层字段固定，原始业务结果完整保留。
+
+    结构：
+      schema_version / tool / data_status / access / reply / meta（统一外层）
+      data：完整原始结果（detail/chart/assessment/plans/query_ref 等一个不丢）
+      同时把原始字段平铺到顶层，保证现有前端读 data.reply / data.plans 等不受影响。
+    """
+    envelope: dict[str, Any] = {
+        "schema_version": ENVELOPE_SCHEMA_VERSION,
+        "tool": name,
+        "data_status": status,
+        "access": spec.access,
+        "reply": raw.get("reply") if isinstance(raw, dict) else summary,
+        "meta": {
+            "scenario": context.scenario,
+            "window": {"start": context.window_start, "end": context.window_end},
+            "args": args,
+        },
+        "data": raw,
+    }
+    # 平铺原始业务字段（setdefault 不覆盖统一外层的同名字段），保持向后兼容
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            envelope.setdefault(key, value)
+    return envelope
+
+
 class ToolRegistry:
     """工具注册表：负责登记、查询、给模型的清单文本，以及统一调用。"""
 
@@ -109,16 +182,19 @@ class ToolRegistry:
         return bool(self._tools) and all(s.is_bound() for s in self._tools.values())
 
     def catalog_text(self) -> str:
-        """生成给大模型看的工具清单：每个工具说明 + 参数 schema，模型据此选择工具。"""
+        """生成给大模型看的工具清单：说明 + 权限 + 必填 + 参数，模型据此选择工具。"""
         lines = []
         for name, spec in self._tools.items():
-            params = ", ".join(spec.param_schema.keys()) or "无"
-            lines.append(f"- {name}：{spec.description}（参数：{params}）")
+            props = spec.param_schema.get("properties") or {}
+            required = spec.param_schema.get("required") or []
+            param_names = ", ".join(props.keys()) or "无"
+            req_note = f"，必填：{', '.join(required)}" if required else ""
+            lines.append(f"- {name}（权限={spec.access}{req_note}）：{spec.description}（参数：{param_names}）")
         return "\n".join(lines)
 
     def invoke(self, name: str, args: dict[str, Any] | None,
                context: ToolContext) -> dict[str, Any]:
-        """统一调用入口：校验 → 执行 → 捕获异常并标准化，单工具出错不会炸掉整个编排。
+        """统一调用入口：校验 → 过滤非法参数 → 执行 → 捕获异常并标准化，单工具出错不会炸掉整个编排。
 
         返回固定结构：
           {"ok": bool, "status": str, "result": 原始结果, "summary": str, "data_ref": dict}
@@ -126,63 +202,69 @@ class ToolRegistry:
         args = dict(args or {})
         if name not in self._tools:
             return {"ok": False, "status": "failed", "result": None,
-                    "summary": f"模型请求了不存在的工具 {name}", "data_ref": {}}
+                    "summary": f"模型请求了不存在的工具 {name}",
+                    "data_ref": {}, "envelope": None}
         spec = self._tools[name]
         if not spec.is_bound():
             return {"ok": False, "status": "failed", "result": None,
-                    "summary": f"工具 {name} 尚未绑定执行函数", "data_ref": {}}
+                    "summary": f"工具 {name} 尚未绑定执行函数",
+                    "data_ref": {}, "envelope": None}
+        clean_args = _filter_args(spec.param_schema, args)
         try:
-            result = spec.runner(context, args)  # type: ignore[misc]
+            result = spec.runner(context, clean_args)  # type: ignore[misc]
             summarizer = spec.summarizer or default_summarize
             status, summary, data_ref = summarizer(result)
+            envelope = build_envelope(name, spec, context, clean_args, result, status, summary)
             return {"ok": status != "failed", "status": status, "result": result,
-                    "summary": summary, "data_ref": data_ref}
+                    "summary": summary, "data_ref": data_ref, "envelope": envelope}
         except Exception as exc:  # noqa: BLE001 - 编排器需要把工具异常转成可控证据
             return {"ok": False, "status": "failed", "result": None,
-                    "summary": f"工具 {name} 执行异常：{type(exc).__name__}", "data_ref": {}}
+                    "summary": f"工具 {name} 执行异常：{type(exc).__name__}",
+                    "data_ref": {}, "envelope": None}
 
 
 def build_empty_registry() -> ToolRegistry:
-    """建好 7 个工具的元数据（说明 + 参数 schema），runner 留空，由 main.py 绑定。
+    """建好 7 个工具的元数据（说明 + 完整 schema + 权限），runner 留空，由 main.py 绑定。
 
     工具名与 V1 main.TOOLS 的键完全一致，便于对照和后续逐工具回迁。
+    7 个对话工具均为只读分析（access=read），真正的写操作在 /api/sim/apply。
     """
     registry = ToolRegistry()
     specs = [
         ToolSpec(
             name="query_kpi",
             description="查询 KPI 指标数据（RSRP/SINR/吞吐），用于看具体数值、趋势或某对象指标",
-            param_schema={**PARAM_AP_ID, **PARAM_USER_ID, **PARAM_METRIC},
+            param_schema=SCHEMA_QUERY_KPI,
         ),
         ToolSpec(
             name="fault_diagnosis",
             description="网络故障研判：分析异常/卡顿/掉线/拥塞/信号差的原因，给出候选原因、证据与处理方案",
-            param_schema={**PARAM_AP_ID, **PARAM_USER_ID},
+            param_schema=SCHEMA_FAULT_DIAGNOSIS,
         ),
         ToolSpec(
             name="user_experience",
-            description="分析具体用户（UE）的体验与吞吐优化，必须提供 user_id",
-            param_schema={**PARAM_USER_ID, **PARAM_AP_ID},
+            description="分析具体用户（UE）的体验与吞吐优化",
+            param_schema=SCHEMA_USER_EXPERIENCE,
         ),
         ToolSpec(
             name="get_heatmap",
             description="获取信号热力图/覆盖分布图数据",
-            param_schema={**PARAM_METRIC},
+            param_schema=SCHEMA_HEATMAP,
         ),
         ToolSpec(
             name="get_topology",
             description="获取网络拓扑（AP、UE 及其连接关系）数据",
-            param_schema={},
+            param_schema=SCHEMA_EMPTY,
         ),
         ToolSpec(
             name="forecast",
             description="未来预测/预警：预测未来时段的信号、频谱与风险",
-            param_schema={**PARAM_AP_ID},
+            param_schema=SCHEMA_FORECAST,
         ),
         ToolSpec(
             name="chat",
             description="闲聊、概念解释或无法判断时的兜底回答",
-            param_schema={},
+            param_schema=SCHEMA_EMPTY,
         ),
     ]
     for spec in specs:

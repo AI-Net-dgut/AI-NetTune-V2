@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import llm_agent
-from evidence_store import EvidenceStore
+from evidence_store import EvidenceStore, build_evidence_meta
 from tool_registry import ToolContext, ToolRegistry
 
 # 首版工具调用次数上限（方案约定：最多 4 次，防止失控循环与成本膨胀）
@@ -136,8 +136,13 @@ class Orchestrator:
                     used_calls += 1
                     continue
                 invocation = self.registry.invoke(tool_name, args, context)
+                # 登记统一标识五字段（对象/窗口/指标/单位/口径），口径标注来源工具
+                ev_meta = build_evidence_meta(context, args, caliber=tool_name)
                 evidence.add(tool_name, args, invocation["status"],
-                             invocation["summary"], invocation["data_ref"])
+                             invocation["summary"], invocation["data_ref"],
+                             object=ev_meta["object"], window=ev_meta["window"],
+                             metric=ev_meta["metric"], unit=ev_meta["unit"],
+                             caliber=ev_meta["caliber"])
                 used_calls += 1
                 continue
 
