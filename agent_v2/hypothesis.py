@@ -22,6 +22,7 @@ import statistics
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -30,6 +31,10 @@ CRITERIA_VERSION = "hv-1.0"
 
 # 与 main.MIN_HOUR_ROWS_PER_AP 同一口径：少于 5 条采样时均值不具统计意义 → inconclusive
 MIN_SAMPLES = 5
+
+# 外部核查建议的保留 test_id：没有已注册检验可验证的候选原因用它登记，
+# 返回 inconclusive + verifiable=false，不参与已验证结论（方案 §6）。
+EXTERNAL_TEST_ID = "external"
 
 # 检验状态（顺序即状态机语义；pending 只出现在"已提出未检验"时）
 STATUSES = ("pending", "supported", "refuted", "inconclusive")
@@ -300,6 +305,11 @@ def test_ids() -> list[str]:
     return list(TEST_REGISTRY.keys())
 
 
+def selectable_test_ids() -> list[str]:
+    """工具 schema 可选的 test_id：6 条注册检验 + external（外部核查建议）。"""
+    return test_ids() + [EXTERNAL_TEST_ID]
+
+
 def tests_brief() -> str:
     """给工具说明用的一行清单：test_id=名称。"""
     return "；".join(f"{t.test_id}={t.name}" for t in TEST_REGISTRY.values())
@@ -321,13 +331,21 @@ def evaluate_test(test_id: str, rows: list[dict[str, Any]],
     状态只由程序按注册判据和真实 rows 计算，不接受模型传入的 status/阈值。
     """
     params = dict(params or {})
+    # 方案 §6：没有可执行工具的解释保留为"外部核查建议"，标为当前不可检验，
+    # 不进入已验证结论；它不是 supported/refuted，只记录命题与缺失能力说明。
+    if test_id == EXTERNAL_TEST_ID:
+        return {"test_id": EXTERNAL_TEST_ID, "test_name": "外部核查建议", "status": "inconclusive",
+                "support_evidence": [], "refute_evidence": [],
+                "missing_info": ["当前没有已注册检验可验证该解释：作为外部核查建议保留，不参与已验证结论"],
+                "metrics": {}, "scope": "外部核查建议（当前不可检验）",
+                "criteria_version": CRITERIA_VERSION, "claim": None, "verifiable": False}
     test = TEST_REGISTRY.get(test_id)
     if test is None:
         return {"test_id": test_id, "test_name": None, "status": "inconclusive",
                 "support_evidence": [], "refute_evidence": [],
                 "missing_info": [f"未注册的检验：{test_id!r}；可选：{', '.join(test_ids())}"],
                 "metrics": {}, "scope": None, "criteria_version": CRITERIA_VERSION,
-                "claim": None}
+                "claim": None, "verifiable": False}
     base = {"test_id": test.test_id, "test_name": test.name, "claim": test.claim,
             "criteria_version": test.criteria_version, "scope": test.scope}
     # 对象适用性检查：edge_user 必须有 user_id
@@ -391,6 +409,8 @@ class HypothesisRecord:
     metrics: dict[str, Any] = field(default_factory=dict)
     scope: str | None = None        # 检验适用范围
     criteria_version: str = CRITERIA_VERSION
+    verifiable: bool = True         # False=没有已注册检验可验证（外部核查建议）
+    evidence_id: str | None = None  # 本次核查结果在证据链中的编号（由编排器回填）
     created_at: float = field(default_factory=time.time)
     supersedes_id: str | None = None   # 本记录修订了哪条旧假设
     superseded_by: str | None = None   # 旧假设被哪条新记录取代
@@ -412,6 +432,8 @@ class HypothesisRecord:
             "metrics": self.metrics,
             "scope": self.scope,
             "criteria_version": self.criteria_version,
+            "verifiable": self.verifiable,
+            "evidence_id": self.evidence_id,
             "created_at": self.created_at,
             "supersedes_id": self.supersedes_id,
             "superseded_by": self.superseded_by,
@@ -465,6 +487,7 @@ class HypothesisStore:
             rec.metrics = verdict.get("metrics") or {}
             rec.scope = verdict.get("scope") or rec.scope
             rec.criteria_version = verdict.get("criteria_version") or rec.criteria_version
+            rec.verifiable = bool(verdict.get("verifiable", True))
             rec.events.append({
                 "event": "verification",
                 "at": time.time(),
@@ -476,10 +499,14 @@ class HypothesisStore:
             return rec
 
     def revise(self, hypothesis_id: str, statement: str | None = None,
-               test_id: str | None = None, params: dict[str, Any] | None = None) -> HypothesisRecord:
+               test_id: str | None = None, params: dict[str, Any] | None = None,
+               obj: str | None = None, window: dict[str, Any] | None = None) -> HypothesisRecord:
         """修订假设：新建一条记录并让旧记录 superseded_by 指向新记录（旧记录本身不改）。"""
         with self._lock:
             old = self._records[hypothesis_id]
+            if old.superseded_by:
+                raise ValueError(
+                    f"假设 {hypothesis_id} 已被 {old.superseded_by} 取代，请基于最新版本修订")
             new_id = f"h-{uuid.uuid4().hex[:8]}"
             new_test = TEST_REGISTRY.get(test_id or old.test_id)
             new = HypothesisRecord(
@@ -487,8 +514,8 @@ class HypothesisStore:
                 statement=(statement if statement is not None else old.statement),
                 test_id=(test_id or old.test_id),
                 params=(dict(params) if params is not None else dict(old.params)),
-                object=old.object,
-                window=old.window,
+                object=(obj if obj is not None else old.object),
+                window=(dict(window) if window is not None else old.window),
                 test_name=new_test.name if new_test else old.test_name,
                 scope=new_test.scope if new_test else old.scope,
                 criteria_version=new_test.criteria_version if new_test else old.criteria_version,
@@ -499,6 +526,18 @@ class HypothesisStore:
             self._order.append(new_id)
             return new
 
+    def attach_evidence(self, hypothesis_id: str, evidence_id: str) -> None:
+        """把工具执行生成的证据编号绑定到该假设及其最近一次检验事件。"""
+        with self._lock:
+            rec = self._records.get(hypothesis_id)
+            if rec is None:
+                return
+            rec.evidence_id = evidence_id
+            for ev in reversed(rec.events):
+                if ev.get("event") == "verification":
+                    ev["evidence_id"] = evidence_id
+                    break
+
     def all(self) -> list[HypothesisRecord]:
         with self._lock:
             return [self._records[i] for i in self._order]
@@ -507,8 +546,38 @@ class HypothesisStore:
         """给前端的可序列化快照（当前展示状态由程序按事件计算好的 status）。"""
         return [r.to_dict() for r in self.all()]
 
+    def summary(self) -> dict[str, Any]:
+        """按状态统计假设集合（含不可检验的外部核查建议数）。"""
+        records = self.snapshots()
+        by_status = {s: 0 for s in STATUSES}
+        for r in records:
+            by_status[r["status"]] = by_status.get(r["status"], 0) + 1
+        return {
+            "run_id": self.run_id,
+            "total": len(records),
+            "by_status": by_status,
+            "external_suggestions": sum(1 for r in records if not r.get("verifiable", True)),
+        }
+
     def to_dict(self) -> dict[str, Any]:
         return {"run_id": self.run_id, "records": self.snapshots()}
+
+
+# 编排运行级假设容器：DynamicOrchestrator.run() 设置，工具调用结束后重置。
+# 直接调用 run_registered_test（未经过编排器）时为 None，工具会退回到一次性容器。
+_CURRENT_STORE: ContextVar["HypothesisStore | None"] = ContextVar("nettune_hypothesis_store", default=None)
+
+
+def set_current_store(store: HypothesisStore):
+    return _CURRENT_STORE.set(store)
+
+
+def reset_current_store(token) -> None:
+    _CURRENT_STORE.reset(token)
+
+
+def get_current_store() -> HypothesisStore | None:
+    return _CURRENT_STORE.get()
 
 
 # ====================== 六、注册工具入口（agent_v2 第 8 个工具） ======================
@@ -520,9 +589,17 @@ def run_registered_test(
     ap_id: str | None = None,
     user_id: str | None = None,
     statement: str | None = None,
+    hypothesis_id: str | None = None,
 ) -> dict[str, Any]:
     """多假设核查工具：复用 main.filter_rows 取该窗口/对象的真实采样，
     按注册判据算出四态（supported/refuted/inconclusive），不采信模型自填结论。
+
+    三种用法（同一轮编排内共用编排器持有的 HypothesisStore，历史只追加不改写）：
+      1) 新核查：不传 hypothesis_id → 新建一条假设并检验；
+      2) 修订：传已有 hypothesis_id → 新建修订版（supersedes_id 指向旧记录），
+         用修正后的 test_id / statement / 对象重新检验，旧记录与检验事件保留；
+      3) 外部核查建议：test_id="external" → 无注册检验可验证的候选原因，
+         记录为 inconclusive + verifiable=false，不参与已验证结论。
 
     延迟 import main：agent_v2 由 main 导入，顶层互相 import 会循环。
     """
@@ -532,21 +609,63 @@ def run_registered_test(
     we = win_end or _main.TOOL_WINDOW_END
     ap_filter = (_main._normalize_ap(ap_id) or None) if ap_id else None
     user_filter = (_main._normalize_ue(user_id) or None) if user_id else None
-    rows = _main.filter_rows(scenario, ws, we, ap_filter, user_filter)
 
-    store = HypothesisStore()
-    rec = store.propose(
-        statement or f"按「{test_id}」检验该对象是否成立",
-        str(test_id or ""),
-        params={"ap_id": ap_filter, "user_id": user_filter},
-        obj=user_filter or ap_filter or "整网",
-        window={"start": ws, "end": we},
-    )
+    # 编排运行级容器（由 DynamicOrchestrator.run 设置）；直接调用工具时退回一次性容器。
+    store = get_current_store()
+    if store is None:
+        store = HypothesisStore()
+
+    effective_test = str(test_id or "")
+    if effective_test == EXTERNAL_TEST_ID:
+        rows: list[dict[str, Any]] = []
+    else:
+        rows = _main.filter_rows(scenario, ws, we, ap_filter, user_filter)
+
+    obj = user_filter or ap_filter or "整网"
+    window = {"start": ws, "end": we}
+    action = "check"
+    if hypothesis_id:
+        # 修订：旧记录必须存在于本轮假设集合中；已被取代的旧版本不允许再改，提示用最新版本。
+        try:
+            old = store.get(hypothesis_id)
+        except KeyError as exc:
+            raise ValueError(
+                f"未找到假设：{hypothesis_id}；请使用此前 run_registered_test 返回的 hypothesis_id"
+            ) from exc
+        rec = store.revise(
+            hypothesis_id,
+            statement=statement,
+            test_id=effective_test or old.test_id,
+            params={"ap_id": ap_filter, "user_id": user_filter},
+            obj=obj if (user_filter or ap_filter) else old.object,
+            window=window,
+        )
+        action = "revise"
+    else:
+        if effective_test == EXTERNAL_TEST_ID:
+            action = "external"
+        rec = store.propose(
+            statement or (
+                "外部核查建议：该候选原因暂无已注册检验"
+                if effective_test == EXTERNAL_TEST_ID
+                else f"按「{effective_test}」检验该对象是否成立"
+            ),
+            effective_test,
+            params={"ap_id": ap_filter, "user_id": user_filter},
+            obj=obj,
+            window=window,
+        )
+
     store.verify(rec.hypothesis_id, rows)
     hypothesis = store.get(rec.hypothesis_id).to_dict()
+    reply = format_reply(hypothesis)
+    if action == "revise":
+        reply = (f"已修订假设：{hypothesis_id} → {rec.hypothesis_id}"
+                 f"（旧记录与检验历史保留）。\n") + reply
     return {
-        "reply": format_reply(hypothesis),
+        "reply": reply,
         "intent": "run_registered_test",
+        "action": action,
         "hypothesis": hypothesis,
         "query_ref": {"scenario": scenario, "ap_id": ap_filter, "user_id": user_filter,
                       "start_time": ws, "end_time": we},

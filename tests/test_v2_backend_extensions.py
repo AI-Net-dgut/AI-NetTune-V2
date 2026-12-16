@@ -5,10 +5,14 @@ from agent_v2.evidence import EvidenceManager
 from agent_v2.executor import ToolExecutor
 from agent_v2.hypothesis import (
     CRITERIA_VERSION,
+    EXTERNAL_TEST_ID,
     HypothesisStore,
     TEST_REGISTRY,
     available_tests,
     evaluate_test,
+    get_current_store,
+    run_registered_test,
+    selectable_test_ids,
     test_ids,
 )
 from agent_v2.orchestrator import DynamicOrchestrator
@@ -75,6 +79,37 @@ class TestHypothesisVerification(unittest.TestCase):
         self.assertEqual(len(test_ids()), 6)
         self.assertEqual(len(available_tests()), 6)
         self.assertEqual(TEST_REGISTRY["weak_coverage"].criteria_version, CRITERIA_VERSION)
+        self.assertEqual(selectable_test_ids(), test_ids() + [EXTERNAL_TEST_ID])
+
+    def test_external_suggestion_is_inconclusive_and_not_verifiable(self):
+        verdict = evaluate_test(EXTERNAL_TEST_ID, [])
+        self.assertEqual(verdict["status"], "inconclusive")
+        self.assertFalse(verdict["verifiable"])
+        self.assertIn("外部核查建议", verdict["missing_info"][0])
+        self.assertEqual(verdict["test_name"], "外部核查建议")
+
+    def test_cannot_revise_superseded_hypothesis(self):
+        store = HypothesisStore()
+        old = store.propose("旧命题", "weak_coverage", {"ap_id": "AP-01"}, "AP-01", None)
+        new = store.revise(old.hypothesis_id, statement="新命题", test_id="congestion")
+        self.assertEqual(new.supersedes_id, old.hypothesis_id)
+        self.assertEqual(old.superseded_by, new.hypothesis_id)
+        with self.assertRaises(ValueError):
+            store.revise(old.hypothesis_id, statement="再次修改")
+
+    def test_hypothesis_summary_and_evidence_binding(self):
+        store = HypothesisStore()
+        rec = store.propose("AP-01 弱覆盖", "weak_coverage", {"ap_id": "AP-01"},
+                            "AP-01", {"start": "a", "end": "b"})
+        store.verify(rec.hypothesis_id, make_rows(6, -112, -2, 3, 45, 6, "weak_coverage"))
+        store.attach_evidence(rec.hypothesis_id, "E001")
+        snapshot = store.snapshots()[0]
+        self.assertEqual(snapshot["evidence_id"], "E001")
+        self.assertEqual(snapshot["events"][-1]["evidence_id"], "E001")
+        summary = store.summary()
+        self.assertEqual(summary["total"], 1)
+        self.assertEqual(summary["by_status"]["supported"], 1)
+        self.assertEqual(summary["external_suggestions"], 0)
 
 
 class TestSchemaAndEnvelope(unittest.TestCase):
@@ -103,7 +138,12 @@ class TestSchemaAndEnvelope(unittest.TestCase):
              "get_heatmap", "get_topology", "forecast", "chat"},
         )
         self.assertEqual(RUN_REGISTERED_TEST_SCHEMA["required"], ["scenario", "test_id"])
-        self.assertEqual(RUN_REGISTERED_TEST_SCHEMA["properties"]["test_id"]["enum"], test_ids())
+        self.assertEqual(RUN_REGISTERED_TEST_SCHEMA["properties"]["test_id"]["enum"],
+                         selectable_test_ids())
+        self.assertIn(EXTERNAL_TEST_ID,
+                      RUN_REGISTERED_TEST_SCHEMA["properties"]["test_id"]["enum"])
+        self.assertIn("hypothesis_id",
+                      RUN_REGISTERED_TEST_SCHEMA["properties"])
 
     def test_executor_enforces_schema_required(self):
         def fake_ue(scenario: str, user_id: str | None = None):
@@ -225,6 +265,95 @@ class TestOrchestratorContextDefaults(unittest.TestCase):
         envelope = result["steps"][0]["result"]["envelope"]
         self.assertEqual(envelope["schema_version"], "v2.1")
         self.assertEqual(envelope["metric"], "rsrp")
+
+
+class TestMultiHypothesisRunFlow(unittest.TestCase):
+    """验证一次编排运行内：多假设累积、外部核查建议、修订链、证据回填与上下文复位。"""
+
+    def test_orchestrator_keeps_suite_binds_evidence_and_revises(self):
+        import sys
+        import types
+
+        saved_main = sys.modules.get("main")
+        fake_main = types.ModuleType("main")
+        fake_main.TOOL_WINDOW_START = "2026-01-01 00:00:00"
+        fake_main.TOOL_WINDOW_END = "2026-01-07 23:59:00"
+        fake_main._normalize_ap = lambda value: value
+        fake_main._normalize_ue = lambda value: value
+        fake_main.filter_rows = lambda scenario, ws, we, ap_filter=None, user_filter=None: make_rows(
+            10, -115, -5, 5, 50, 5, "weak_coverage")
+        sys.modules["main"] = fake_main
+        try:
+            registry = ToolRegistry()
+            registry.register(
+                "run_registered_test", run_registered_test,
+                param_schema=RUN_REGISTERED_TEST_SCHEMA,
+            )
+            seen = []
+
+            def planner(payload):
+                seen.append(payload)
+                hyps = payload.get("hypotheses") or []
+                step = payload["step"]
+                if step == 1:
+                    return {"type": "tool_call", "tool": "run_registered_test",
+                            "arguments": {"scenario": "校园", "test_id": "weak_coverage",
+                                          "ap_id": "AP-01", "statement": "AP-01 弱覆盖"}}
+                if step == 2:
+                    return {"type": "tool_call", "tool": "run_registered_test",
+                            "arguments": {"scenario": "校园", "test_id": "congestion",
+                                          "ap_id": "AP-01", "statement": "AP-01 拥塞"}}
+                if step == 3:
+                    return {"type": "tool_call", "tool": "run_registered_test",
+                            "arguments": {"scenario": "校园", "test_id": EXTERNAL_TEST_ID,
+                                          "ap_id": "AP-01", "statement": "周边新增遮挡物"}}
+                if step == 4:
+                    old_id = next(h["hypothesis_id"] for h in hyps
+                                  if h["test_id"] == "congestion")
+                    return {"type": "tool_call", "tool": "run_registered_test",
+                            "arguments": {"scenario": "校园", "test_id": "weak_coverage",
+                                          "ap_id": "AP-01", "statement": "AP-01 弱覆盖（修订）",
+                                          "hypothesis_id": old_id}}
+                return {"type": "final", "answer": "完成"}
+
+            orchestrator = DynamicOrchestrator(registry, planner, max_steps=6)
+            result = orchestrator.run(
+                "分析 AP-01 的原因",
+                context={"scenario": "校园", "window_start": "2026-01-01 10:00:00",
+                         "window_end": "2026-01-01 12:00:00"},
+            )
+        finally:
+            if saved_main is None:
+                sys.modules.pop("main", None)
+            else:
+                sys.modules["main"] = saved_main
+
+        self.assertEqual(result["status"], "success")
+        self.assertIsNone(get_current_store())   # 运行结束后上下文必须复位
+        records = result["hypotheses"]
+        self.assertEqual(len(records), 4)
+        self.assertEqual([r["status"] for r in records],
+                         ["supported", "refuted", "inconclusive", "supported"])
+        self.assertEqual([r["evidence_id"] for r in records],
+                         ["E001", "E002", "E003", "E004"])
+        external = records[2]
+        self.assertEqual(external["test_id"], EXTERNAL_TEST_ID)
+        self.assertFalse(external["verifiable"])
+        old_cong, revised = records[1], records[3]
+        self.assertEqual(revised["supersedes_id"], old_cong["hypothesis_id"])
+        self.assertEqual(old_cong["superseded_by"], revised["hypothesis_id"])
+        self.assertEqual(old_cong["status"], "refuted")   # 旧结论与检验历史保留
+        # planner 每一步都能看到当前假设集合
+        self.assertEqual([len(p["hypotheses"]) for p in seen], [0, 1, 2, 3, 4])
+        self.assertEqual(result["hypothesis_summary"]["total"], 4)
+        self.assertEqual(result["hypothesis_summary"]["external_suggestions"], 1)
+        # 工具结果、证据链里的 hypothesis 都带同一个 evidence_id 绑定
+        step0 = result["steps"][0]["result"]
+        self.assertEqual(step0["data"]["hypothesis"]["evidence_id"], "E001")
+        self.assertEqual(step0["envelope"]["data"]["hypothesis"]["evidence_id"], "E001")
+        self.assertEqual(result["evidence"][0]["data"]["hypothesis"]["evidence_id"], "E001")
+        self.assertEqual(step0["data"]["action"], "check")
+        self.assertEqual(result["steps"][3]["result"]["data"]["action"], "revise")
 
 
 if __name__ == "__main__":

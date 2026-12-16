@@ -2657,6 +2657,16 @@ def _v2_orchestrator_enabled() -> bool:
     return os.getenv("NETTUNE_V2_ORCHESTRATOR", "0").strip().lower() in ("1", "true", "on", "yes")
 
 
+def _v2_max_steps() -> int:
+    """V2 编排最大决策步数：方案 §5 首版最多 4 次模型发起的分析工具调用（可配置初值），
+    另加 1 步 final 收尾；多假设核查通常需要 fault_diagnosis + 多条候选核查 + final。
+    可用环境变量 NETTUNE_V2_MAX_STEPS 覆盖。"""
+    try:
+        return max(1, int(os.getenv("NETTUNE_V2_MAX_STEPS", "5")))
+    except (TypeError, ValueError):
+        return 5
+
+
 def _get_v2_orchestrator():
     """惰性构建：未开启 V2 时不建注册表、不反射 TOOLS，零额外开销。"""
     global _v2_orchestrator_singleton
@@ -2664,7 +2674,7 @@ def _get_v2_orchestrator():
         _v2_orchestrator_singleton = _V2DynamicOrchestrator(
             registry=_v2_create_registry(),       # 7 个 V1 工具 + 第 8 个 run_registered_test
             planner=_v2_create_llm_planner(),     # 组长 llm_planner：真实大模型动态决策
-            max_steps=4,                          # 首版最多 4 次工具调用（方案约定）
+            max_steps=_v2_max_steps(),            # 默认 5 步=最多 4 次工具调用 + 1 次 final
         )
     return _v2_orchestrator_singleton
 
@@ -2921,8 +2931,9 @@ def agent_chat(req: ChatRequest):
     # 仅在编排成功（status=success）时返回带证据链的结果；planner 异常 / 模型不可用 /
     # 达到步数上限时不 return，自动落回下面 V1 原有链路，保证演示不掉链。
     if _v2_orchestrator_enabled() and ENABLE_LLM:
+        _v2_orch = _get_v2_orchestrator()
         try:
-            v2_out = _get_v2_orchestrator().run(
+            v2_out = _v2_orch.run(
                 req.message,
                 context={"scenario": scenario, "window_start": req.window_start,
                          "window_end": req.window_end, "message": req.message},
@@ -2936,11 +2947,14 @@ def agent_chat(req: ChatRequest):
                 "v2_status": v2_out.get("status"),
                 "evidence": v2_out.get("evidence", []),          # 证据链（含五字段统一标识）
                 "evidence_summary": v2_out.get("evidence_summary", {}),
+                # 多假设核查集合（程序按注册判据算出的四态、修订关系、外部核查建议）
+                "hypotheses": v2_out.get("hypotheses", []),
+                "hypothesis_summary": v2_out.get("hypothesis_summary", {}),
                 "steps": v2_out.get("steps", []),                # 步骤轨迹（工具/参数/证据编号）
                 "orchestration": {
                     "status": v2_out.get("status"),
                     "tool_calls": v2_out.get("tool_calls", 0),
-                    "max_steps": 4,
+                    "max_steps": getattr(_v2_orch, "max_steps", None),
                 },
                 "configRevision": sim_config.revision(),
                 "configVersionId": (sim_config.current() or {}).get("id"),

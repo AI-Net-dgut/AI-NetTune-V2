@@ -8,6 +8,11 @@ from typing import Any, Callable
 from .executor import ToolExecutor
 from .registry import ToolRegistry
 from .evidence import EvidenceManager
+from .hypothesis import (
+    HypothesisStore,
+    reset_current_store,
+    set_current_store,
+)
 
 
 Planner = Callable[[dict[str, Any]], dict[str, Any]]
@@ -61,6 +66,9 @@ class DynamicOrchestrator:
 
         history: list[dict[str, Any]] = []
         evidence_manager = EvidenceManager()
+        # 一次分析运行内的多假设容器：跨步骤保留假设集合、修订关系与检验事件；
+        # 通过 ContextVar 供 run_registered_test 使用，避免工具函数变成有状态全局变量。
+        hypothesis_store = HypothesisStore()
 
         available_tools = []
 
@@ -102,6 +110,9 @@ class DynamicOrchestrator:
                 ),
                 "evidence": evidence_manager.list_evidence(),
                 "evidence_summary": evidence_manager.summary(),
+                # 多假设核查：让规划器每步都能看到当前假设集合及程序算出的状态
+                "hypotheses": hypothesis_store.snapshots(),
+                "hypothesis_summary": hypothesis_store.summary(),
                 "error": error,
             }
 
@@ -114,6 +125,8 @@ class DynamicOrchestrator:
                 "history": list(history),
                 "evidence": evidence_manager.list_evidence(),
                 "evidence_summary": evidence_manager.summary(),
+                "hypotheses": hypothesis_store.snapshots(),
+                "hypothesis_summary": hypothesis_store.summary(),
                 "available_tools": available_tools,
                 "step": step,
                 "max_steps": self.max_steps,
@@ -194,12 +207,38 @@ class DynamicOrchestrator:
                     if not arguments.get(key) and default_value:
                         arguments[key] = default_value
 
-            result = self.executor.execute(
-                tool_name,
-                arguments,
-            )
+            token = set_current_store(hypothesis_store)
+            try:
+                result = self.executor.execute(
+                    tool_name,
+                    arguments,
+                )
+            finally:
+                reset_current_store(token)
 
             result_dict = result.to_dict()
+
+            # 假设核查工具：证据编号与 step 一一对应（E{step:03d}），先回填到假设记录，
+            # 再登记证据，保证 planner / 证据链 / 前端看到同一份 evidence_id 绑定。
+            if (
+                tool_name == "run_registered_test"
+                and result.status == "success"
+                and isinstance(result.data, dict)
+            ):
+                hypothesis = result.data.get("hypothesis")
+                if (
+                    isinstance(hypothesis, dict)
+                    and hypothesis.get("hypothesis_id")
+                ):
+                    hid = hypothesis["hypothesis_id"]
+                    hypothesis_store.attach_evidence(hid, f"E{step:03d}")
+                    try:
+                        refreshed = hypothesis_store.get(hid).to_dict()
+                    except KeyError:
+                        refreshed = None
+                    if refreshed is not None:
+                        # result.data / result_dict["data"] / envelope["data"] 是同一引用
+                        result.data["hypothesis"] = refreshed
 
             # 每次工具执行后立即登记证据，包括失败结果。
             evidence_record = evidence_manager.add_tool_result(

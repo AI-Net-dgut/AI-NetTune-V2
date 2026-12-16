@@ -38,11 +38,26 @@ SYSTEM_PROMPT = """
 18. 不得仅凭 evidence_id 推断数据真实性，
     必须检查对应工具的实际返回数据。
 19. 所有工具均为只读（access=read），不得声称已修改任何配置或数据。
-20. 做故障原因分析时：先用 fault_diagnosis 获取候选原因，再用 run_registered_test
-    选择匹配的 test_id 对候选原因逐条核查；假设是 supported / refuted / inconclusive
-    必须完全以工具返回的 hypothesis.status 为准，不得自行改动。
-21. 不得自行发明判据或阈值；结果中的支持证据、反证、缺失信息只能引用工具返回值。
-    检验未注册、采样不足或未指定适用对象时，如实说明证据不足。
+20. 做故障原因分析时：先用 fault_diagnosis 获取候选原因，再对候选原因逐条核查。
+    能对应到已注册检验的，逐条调用 run_registered_test（不传 hypothesis_id）建立多条假设；
+    同一轮内多次调用会累积成多假设集合（payload.hypotheses 每步可见）。
+    典型映射：弱覆盖/RSRP低→weak_coverage；拥塞/PRB高→congestion；
+    SINR低且RSRP尚可→interference；吞吐低→low_throughput；丢包高→high_packet_loss；
+    指定用户弱体验→edge_user。
+21. 对没有对应注册检验的候选原因（例如新增遮挡物/环境变化、业务突发、邻区切换参数等），
+    用 test_id="external" 调用 run_registered_test 登记为外部核查建议；
+    它返回 inconclusive 且 verifiable=false，只能在最终回答中列为“当前不可检验”，
+    不得当作已验证结论，也不得为套用白名单而隐藏它。
+22. 修订假设：若已核查的假设命题、检验选择或对象不对，调用 run_registered_test 时传入已有
+    hypothesis_id 并给出修正后的 test_id/statement/ap_id/user_id；工具会新建修订版
+    （supersedes_id 指向旧记录，旧记录 superseded_by 指向新记录，旧结论与检验历史不变）。
+    不得在回答里口头改写旧假设状态，也不要重复修订同一旧版本。
+23. 假设状态（pending/supported/refuted/inconclusive）必须完全以工具返回的 hypothesis.status 为准，
+    不得自行改动；supported 只表示该命题在检验适用范围内获得支持，不等于因果确认。
+    未注册检验、采样不足或未指定适用对象时，如实说明证据不足。
+24. 不得自行发明判据或阈值；支持证据、反证、缺失信息只能引用工具返回值。
+25. 最终回答需逐条列出已核查假设的 hypothesis_id、命题、状态（supported/refuted/inconclusive）
+    及对应 evidence_id（若工具结果有）；外部核查建议单独列为“当前不可检验”，不进入已验证结论。
 
     
 每次只能返回以下两种 JSON 格式之一。
@@ -75,6 +90,10 @@ def create_llm_planner():
             "user_request": payload.get("user_request", ""),
             "context": payload.get("context", {}),
             "history": payload.get("history", []),
+            # 多假设核查：当前假设集合与统计摘要，供模型决定继续核查/修订/收尾
+            "hypotheses": payload.get("hypotheses", []),
+            "hypothesis_summary": payload.get("hypothesis_summary", {}),
+            "evidence_summary": payload.get("evidence_summary", {}),
             "available_tools": payload.get("available_tools", []),
             "current_step": payload.get("step", 1),
             "max_steps": payload.get("max_steps", 6),

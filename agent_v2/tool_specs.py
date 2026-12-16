@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .hypothesis import test_ids, tests_brief
+from .hypothesis import EXTERNAL_TEST_ID, selectable_test_ids, tests_brief
 
 # ---------- 可复用的字段描述 ----------
 SCENARIO: dict[str, Any] = {
@@ -112,8 +112,16 @@ TOOL_SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
 
 RUN_REGISTERED_TEST_DESCRIPTION = (
     "多假设核查（V2 方向二）：按已注册的确定性检验对某条候选原因做四态判定"
-    "（pending/supported/refuted/inconclusive），支持/反驳证据与缺失信息由程序按固定判据算出，"
-    f"模型不得自创阈值。可用 test_id：{tests_brief()}。"
+    "（pending/supported/refuted/inconclusive），支持/反驳证据与缺失信息由程序按固定判据和真实采样算出，"
+    f"模型不得自创阈值。已注册 test_id：{tests_brief()}。"
+    "用法：① 新核查——不传 hypothesis_id，可对多条候选原因多次调用，同一轮内累积为多假设集合；"
+    "② 修订——传此前返回的 hypothesis_id 和修正后的 test_id/statement/对象，新建修订版"
+    "（supersedes_id 指向旧记录），旧记录与检验历史保留；"
+    f"③ 外部核查建议——候选原因没有对应注册检验（如新增遮挡物/环境变化、业务突发、邻区切换参数）时"
+    f"test_id 传 {EXTERNAL_TEST_ID!r}，登记为当前不可检验（inconclusive、verifiable=false），"
+    "不参与已验证结论。典型映射：弱覆盖/RSRP低→weak_coverage；拥塞/PRB高→congestion；"
+    "SINR低且RSRP尚可→interference；吞吐低→low_throughput；丢包高→high_packet_loss；"
+    "指定用户弱体验→edge_user。"
 )
 
 RUN_REGISTERED_TEST_SCHEMA: dict[str, Any] = _schema(
@@ -123,8 +131,9 @@ RUN_REGISTERED_TEST_SCHEMA: dict[str, Any] = _schema(
         "win_end": WIN_END,
         "test_id": {
             "type": "string",
-            "enum": test_ids(),
-            "description": "已注册检验编号：" + tests_brief(),
+            "enum": selectable_test_ids(),
+            "description": "已注册检验编号：" + tests_brief()
+                           + f"；或用 {EXTERNAL_TEST_ID!r} 登记无注册检验可验证的外部核查建议",
         },
         "ap_id": AP_ID,
         "user_id": USER_ID,
@@ -132,6 +141,13 @@ RUN_REGISTERED_TEST_SCHEMA: dict[str, Any] = _schema(
             "type": "string",
             "maxLength": 200,
             "description": "待检验的候选原因命题（可不传，默认按检验名生成）",
+        },
+        "hypothesis_id": {
+            "type": "string",
+            "pattern": r"^h-[0-9a-f]{8}$",
+            "description": "可选：要修订的已有假设编号（此前 run_registered_test 返回的 hypothesis_id）。"
+                           "给出时新建修订版（supersedes_id 指向旧记录），旧记录与检验事件保持不变；"
+                           "不传则新建一条假设。",
         },
     },
     ["scenario", "test_id"],
