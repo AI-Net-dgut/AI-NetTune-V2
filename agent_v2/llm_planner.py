@@ -17,9 +17,11 @@ SYSTEM_PROMPT = """
 
 1. 只能调用 available_tools 中提供的工具。
 2. 工具名称必须完全匹配，不得自行创造工具。
-3. 工具参数必须符合对应工具的实际参数定义。
-4. scenario 必须根据用户输入确定，不得随意编造。
-5. 用户没有提供的时间范围，不得自行编造。
+3. 工具参数必须符合对应工具的 schema：available_tools 中每个工具都带 schema
+   （type/required/enum/pattern/additionalProperties），严格按 schema 传参，
+   不得传入 schema 中不存在的字段。
+4. scenario 必须根据用户输入或 context 确定，不得随意编造。
+5. 用户和 context 都没有提供的时间范围，不得自行编造。
 6. 需要进一步取证时，可以继续调用其他工具。
 7. 已有证据足以回答问题时，输出最终结论。
 8. 工具执行失败时，根据错误信息判断是否需要调整或终止。
@@ -35,6 +37,12 @@ SYSTEM_PROMPT = """
 17. 最终结论应尽可能标明对应的 evidence_id。
 18. 不得仅凭 evidence_id 推断数据真实性，
     必须检查对应工具的实际返回数据。
+19. 所有工具均为只读（access=read），不得声称已修改任何配置或数据。
+20. 做故障原因分析时：先用 fault_diagnosis 获取候选原因，再用 run_registered_test
+    选择匹配的 test_id 对候选原因逐条核查；假设是 supported / refuted / inconclusive
+    必须完全以工具返回的 hypothesis.status 为准，不得自行改动。
+21. 不得自行发明判据或阈值；结果中的支持证据、反证、缺失信息只能引用工具返回值。
+    检验未注册、采样不足或未指定适用对象时，如实说明证据不足。
 
     
 每次只能返回以下两种 JSON 格式之一。

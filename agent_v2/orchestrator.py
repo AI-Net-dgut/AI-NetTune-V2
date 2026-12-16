@@ -71,6 +71,9 @@ class DynamicOrchestrator:
             available_tools.append({
                 "name": spec.name,
                 "description": spec.description,
+                "access": spec.access,
+                # P0（唐苗补）：给规划器完整 JSON Schema（类型/枚举/格式/必填/默认值）
+                "schema": spec.to_json_schema(),
                 "parameters": [
                     {
                         "name": p.name,
@@ -178,6 +181,19 @@ class DynamicOrchestrator:
                 )
 
             # 执行真实工具。
+            # 唐苗补：scenario / win_start / win_end 若模型未填，而后端上下文已给出，
+            # 用上下文补齐（模型显式传入的值优先，不覆盖）。避免模型漏一个字段就白跑一步。
+            if isinstance(arguments, dict) and isinstance(context, dict):
+                arguments = dict(arguments)
+                ctx_defaults = {
+                    "scenario": context.get("scenario"),
+                    "win_start": context.get("win_start") or context.get("window_start"),
+                    "win_end": context.get("win_end") or context.get("window_end"),
+                }
+                for key, default_value in ctx_defaults.items():
+                    if not arguments.get(key) and default_value:
+                        arguments[key] = default_value
+
             result = self.executor.execute(
                 tool_name,
                 arguments,

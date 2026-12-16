@@ -12,6 +12,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+# P1（唐苗补）：指标 → 单位映射（证据五字段之一 unit 用）
+METRIC_UNITS: dict[str, str] = {
+    "rsrp": "dBm",
+    "sinr": "dB",
+    "throughput": "Mbps",
+    "prb_usage": "%",
+}
+
+
 class EvidenceManager:
     """管理一次 Agent 任务中的全部工具证据。"""
 
@@ -84,6 +93,9 @@ class EvidenceManager:
         data = deepcopy(result.get("data"))
         metadata = self._extract_metadata(arguments, data)
 
+        # P1（唐苗补）：证据统一标识五字段 —— object / window / metric / unit / caliber
+        # （caliber=产生该证据的工具名，即数据口径来源）
+        metric = arguments.get("metric") if isinstance(arguments, dict) else None
         record = {
             "evidence_id": f"E{step:03d}",
             "step": step,
@@ -92,6 +104,12 @@ class EvidenceManager:
             "status": result.get("status", "unknown"),
             "error": result.get("error"),
             "metadata": metadata,
+            # ---- 证据五字段（统一标识，前端/证据链面板可直接引用）----
+            "object": metadata.get("user_id") or metadata.get("ap_id") or "整网",
+            "window": {"start": metadata.get("win_start"), "end": metadata.get("win_end")},
+            "metric": metric,
+            "unit": METRIC_UNITS.get(metric) if isinstance(metric, str) else None,
+            "caliber": tool_name,
             "observed_at": datetime.now(
                 timezone.utc
             ).isoformat(),

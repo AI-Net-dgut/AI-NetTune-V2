@@ -50,6 +50,12 @@ from data_layout import (
     BASE_DIR, DATA_DIR, NETWORK_CANDIDATES, NETWORK_COLUMNS,
     SPECTRUM_CANDIDATES, resolve_data_file,
 )
+# ===== V2 动态编排（唐苗接入，基于组长 agent_v2 骨架；默认开关关闭，不影响 V1）=====
+# 说明：agent_v2.create_default_registry() 在调用时才反射 main.TOOLS，
+# 此处顶层 import 不会与 main 形成循环依赖（hypothesis.run_registered_test 内部延迟 import main）。
+from agent_v2.orchestrator import DynamicOrchestrator as _V2DynamicOrchestrator
+from agent_v2.registry import create_default_registry as _v2_create_registry
+from agent_v2.llm_planner import create_llm_planner as _v2_create_llm_planner
 
 # 项目根目录由 data_layout 统一定义：所有运行时路径都以它为准。
 # 不用相对路径，否则启动时 cwd 不同会导致"数据读不到 / 报告写到别处 / 下载 404"。
@@ -2642,6 +2648,27 @@ TOOLS = {
 }
 
 
+# ===== V2 动态编排（唐苗接入，组长 agent_v2 骨架）：开关 + 惰性单例 =====
+_v2_orchestrator_singleton = None
+
+
+def _v2_orchestrator_enabled() -> bool:
+    """V2 编排总开关，默认关闭；置 1/true/on/yes 启用，出问题可随时切回 V1。"""
+    return os.getenv("NETTUNE_V2_ORCHESTRATOR", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _get_v2_orchestrator():
+    """惰性构建：未开启 V2 时不建注册表、不反射 TOOLS，零额外开销。"""
+    global _v2_orchestrator_singleton
+    if _v2_orchestrator_singleton is None:
+        _v2_orchestrator_singleton = _V2DynamicOrchestrator(
+            registry=_v2_create_registry(),       # 7 个 V1 工具 + 第 8 个 run_registered_test
+            planner=_v2_create_llm_planner(),     # 组长 llm_planner：真实大模型动态决策
+            max_steps=4,                          # 首版最多 4 次工具调用（方案约定）
+        )
+    return _v2_orchestrator_singleton
+
+
 # 说明：ENABLE_LLM 已上移到文件顶部配置区（那里定义了环境变量 NETTUNE_ENABLE_LLM 开关）。
 
 
@@ -2889,6 +2916,58 @@ def agent_chat(req: ChatRequest):
         # 4.2 仍缺窗口 → 动态最近 24h
         if not req.window_start or not req.window_end:
             req.window_start, req.window_end = _default_window(scenario)
+
+    # ===== 3.4 V2 动态编排（开关 NETTUNE_V2_ORCHESTRATOR，默认关；组长 agent_v2 骨架）=====
+    # 仅在编排成功（status=success）时返回带证据链的结果；planner 异常 / 模型不可用 /
+    # 达到步数上限时不 return，自动落回下面 V1 原有链路，保证演示不掉链。
+    if _v2_orchestrator_enabled() and ENABLE_LLM:
+        try:
+            v2_out = _get_v2_orchestrator().run(
+                req.message,
+                context={"scenario": scenario, "window_start": req.window_start,
+                         "window_end": req.window_end, "message": req.message},
+            )
+        except Exception as _v2_exc:  # noqa: BLE001 - 编排失败必须回退 V1
+            v2_out = {"status": "error", "error": f"{type(_v2_exc).__name__}: {_v2_exc}"}
+        if isinstance(v2_out, dict) and v2_out.get("status") == "success":
+            v2_data = {
+                "kind": "orchestrated",
+                "reply": v2_out.get("answer") or "",
+                "v2_status": v2_out.get("status"),
+                "evidence": v2_out.get("evidence", []),          # 证据链（含五字段统一标识）
+                "evidence_summary": v2_out.get("evidence_summary", {}),
+                "steps": v2_out.get("steps", []),                # 步骤轨迹（工具/参数/证据编号）
+                "orchestration": {
+                    "status": v2_out.get("status"),
+                    "tool_calls": v2_out.get("tool_calls", 0),
+                    "max_steps": 4,
+                },
+                "configRevision": sim_config.revision(),
+                "configVersionId": (sim_config.current() or {}).get("id"),
+                "dataSource": "simulation" if sim_config.current() else "raw",
+                "multi_turn": {
+                    "session_id": req.session_id,
+                    "turns": len(_SESSIONS.get(req.session_id, [])) + 1,
+                    "inherited": inherited,
+                    "session_new": bool(session_is_new),
+                },
+                "intent_debug": {
+                    "intent": "v2_orchestrator",
+                    "source": "llm_orchestrator",
+                    "degrade_reason": None,
+                    "rule_hit": hit,
+                    "llm_enabled": bool(ENABLE_LLM),
+                    "message": req.message,
+                },
+            }
+            _remember_turn(req.session_id, {
+                "question": req.message, "intent": "v2_orchestrator", "scenario": scenario,
+                "window_start": req.window_start, "window_end": req.window_end,
+                "ap_id": params.get("ap_id"), "user_id": params.get("user_id"),
+                "time_range": params.get("time_range"),
+            })
+            return {"code": 0, "message": "success", "data": v2_data}
+
     # 3.5 工具链编排（阶段2）：复合问法先试编排，命中则跳过单工具分发
     chain_result = _plan_chain(req, scenario, params)
     # 3.6 用户维度优先：问题里指定了具体用户（UE-xx）时，走**用户级**分析，
