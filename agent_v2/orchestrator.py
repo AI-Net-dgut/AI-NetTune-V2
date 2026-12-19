@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from .answer_validator import AnswerValidator
 from .metric_validator import validate_final
+from .window_validator import validate_window
 from .evidence import EvidenceManager
 from .executor import ToolExecutor
 from .registry import ToolRegistry
@@ -93,7 +94,7 @@ class DynamicOrchestrator:
         for step in range(1, self.max_steps + 1):
             payload = {
                 "user_request": user_request,
-                "context": context or {},
+                "context": deepcopy(context or {}),
                 "history": deepcopy(history),
                 "evidence": evidence_manager.list_evidence(),
                 "evidence_summary": evidence_manager.summary(),
@@ -118,7 +119,9 @@ class DynamicOrchestrator:
                 # 只使用本次执行实际产生的证据，忽略模型自报的校验结果。
                 answer = answer.strip()
                 try:
-                    check = validate_final(answer, evidence_manager.list_evidence(), AnswerValidator())
+                    evidence = evidence_manager.list_evidence()
+                    check = validate_final(answer, evidence, AnswerValidator())
+                    check = validate_window(check, answer, evidence, user_request, context)
                 except Exception as exc:
                     return build_response("error", error=f"答案校验异常 {type(exc).__name__}: {exc}")
 
