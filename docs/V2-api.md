@@ -4,7 +4,7 @@
 
 ## POST /api/v2/agent/chat
 
-请求为 application/json。页面提供明确的模拟时间，不使用电脑系统日期。仅支持校园、单次独立问题、KPI 查询与故障研判。暂不传 session_id、current_time、密钥或模型配置。模型可调用的只读工具白名单为：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`。`save_case`、`review_case` 属于写工具，已注册但不对聊天接口开放。
+请求为 application/json。页面提供明确的模拟时间，不使用电脑系统日期。仅支持校园、单次独立问题、KPI 查询与故障研判。暂不传 session_id、current_time、密钥或模型配置。模型可调用的只读工具白名单为：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`、`query_spectrum`、`get_topology`、`get_heatmap`。`save_case`、`review_case` 属于写工具，已注册但不对聊天接口开放。
 
 ```json
 {
@@ -25,7 +25,7 @@
 - HTTP 400 参数错误、502 执行失败、503 模型未启用时，data 可为空，展示 message。前端按纯文本渲染模型回答，避免重复点击。
 - 暂无图表、方案执行和多轮会话数据。V1 原有图表继续用原接口。
 
-## 后端 P1 工具
+## 后端 P1 / P2 工具
 
 | 工具 | 权限 | 说明 |
 | --- | --- | --- |
@@ -36,8 +36,21 @@
 | `retrieve_cases` | read | 按关键词/场景/AP/复核状态/标签检索历史案例，结果带来源与版本，仅作参考线索。 |
 | `save_case` | write | 保存 v1 历史案例，默认 `pending`，文件默认 `data/v2_cases.json`（`NETTUNE_V2_CASES_PATH` 可覆盖）。 |
 | `review_case` | write | 更新复核状态并生成新版本，可用 `expected_version` 防止覆盖。 |
+| `query_spectrum` | read | 查询原始频谱：功率/占用率均值、中位数、P90/P95、逐频段汇总、弱覆盖/拥塞阈值计数与每 AP 频谱判定；支持 `ap_id`、`band_id`。 |
+| `get_topology` | read | V2 拓扑摘要：返回窗口内 AP/UE 节点、去重连接与每 AP 的 UE 数量；使用 V2 窗口字段与版本。 |
+| `get_heatmap` | read | V2 热力摘要：按 `metric`（rsrp/sinr/throughput/latency/prb_usage）返回网格统计、最高/最低网格与采样数；窗口最长 24 小时，不返回完整网格矩阵。 |
 
-多假设核查与 P1 工具均返回 `query_ref`，涉及窗口时带 `effective_window`、`data_range`、`data_status`、`range_notice`。仿真与用户影响分析使用 `main.filter_rows(..., apply_sim=False)` 取原始采样，再用 `plan_model.apply_deltas` 叠加效果。
+多假设核查与 P1/P2 工具均返回 `query_ref`，涉及窗口时带 `effective_window`、`data_range`、`data_status`、`range_notice`。仿真与用户影响分析使用 `main.filter_rows(..., apply_sim=False)` 取原始采样，再用 `plan_model.apply_deltas` 叠加效果。
+
+## 版本信息
+
+每条证据记录新增 `versions` 快照，`/api/v2/agent/chat` 的 `data.versions` 与 `data.evidence[].versions` 同步返回：
+
+- `data_version`：网络表/频谱表 mtime 与仿真配置修订号生成的摘要（如 `data-f7292335e41c`）
+- `config_version` / `config_revision` / `data_source`：当前仿真配置版本号、修订号与 raw/simulation 状态
+- `algo_version`、`criteria_version`、`stats_version`、`rank_version`、`impact_version`、`spectrum_version`、`topology_version`、`heatmap_version`、`case_schema`、`envelope_schema`：各模块口径版本
+
+`query_spectrum`、`get_topology`、`get_heatmap` 已纳入窗口校验，引用的证据需满足 `effective_window` 与请求窗口一致、无 `range_notice`。
 
 ## 分工
 

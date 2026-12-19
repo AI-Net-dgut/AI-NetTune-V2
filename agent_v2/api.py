@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .orchestrator import DynamicOrchestrator
 from .registry import create_default_registry
+from .versions import collect_version_info
 
 router = APIRouter()
 TOOLS = [
@@ -17,6 +18,9 @@ TOOLS = [
     "simulate_plan_candidates",
     "analyze_user_impact",
     "retrieve_cases",
+    "query_spectrum",
+    "get_topology",
+    "get_heatmap",
 ]
 
 
@@ -66,7 +70,8 @@ def analyze(req, registry, planner):
             "code": 50201, "message": "分析执行失败，请检查模型服务及配置", "data": None})
     valid = set(check.get("valid_evidence", [])) & set(check.get("cited_evidence", []))
     evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
-                 "cited": e["evidence_id"] in valid} for e in result["evidence"]]
+                 "cited": e["evidence_id"] in valid, "versions": e.get("versions")}
+                for e in result["evidence"]]
     if status == "success" and not (
         check.get("ok") is True and check.get("window", {}).get("status") == "passed"
         and any(e["cited"] and e["status"] == "success" for e in evidence)
@@ -80,7 +85,8 @@ def analyze(req, registry, planner):
     return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
             "message": msg, "data": {"status": status, "answer": result["answer"] if ok else None,
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
-            "answer_validation": check, "evidence": evidence}}
+            "answer_validation": check, "evidence": evidence,
+            "versions": collect_version_info()}}
 
 
 @router.post("/api/v2/agent/chat", tags=["V2"])

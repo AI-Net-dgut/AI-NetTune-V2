@@ -1,6 +1,8 @@
+import json
 import unittest
+from unittest.mock import patch
 from pydantic import ValidationError
-from agent_v2.api import TOOLS, AnalysisRequest, analyze
+from agent_v2.api import TOOLS, AnalysisRequest, analyze, chat_v2
 from agent_v2.registry import ToolRegistry
 
 BASE = dict(message="查询校园 RSRP", window_start="2026-01-03 09:00:00", window_end="2026-01-03 10:00:00")
@@ -61,7 +63,28 @@ class TestApi(unittest.TestCase):
 
     def test_tool_whitelist(self):
         for name in ("run_registered_test", "compare_windows",
-                     "simulate_plan_candidates", "analyze_user_impact", "retrieve_cases"):
+                     "simulate_plan_candidates", "analyze_user_impact", "retrieve_cases",
+                     "query_spectrum", "get_topology", "get_heatmap"):
             self.assertIn(name, TOOLS)
         self.assertNotIn("save_case", TOOLS)
         self.assertNotIn("review_case", TOOLS)
+
+    def test_planner_exception_returns_502(self):
+        def query(scenario: str, win_start: str, win_end: str):
+            return {}
+
+        registry = ToolRegistry.from_mapping({name: query for name in TOOLS})
+
+        def planner(payload):
+            raise RuntimeError("planner boom")
+
+        r = analyze(AnalysisRequest(**BASE), registry, planner)
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(json.loads(r.body)["code"], 50201)
+
+    def test_chat_v2_model_disabled_returns_503(self):
+        import main
+        with patch.object(main, "ENABLE_LLM", False):
+            r = chat_v2(AnalysisRequest(**BASE))
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(json.loads(r.body)["code"], 50301)

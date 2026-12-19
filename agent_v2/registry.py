@@ -76,6 +76,7 @@ def create_default_registry() -> ToolRegistry:
     from .tool_specs import (
         ANALYZE_USER_IMPACT_SCHEMA,
         COMPARE_WINDOWS_SCHEMA,
+        QUERY_SPECTRUM_SCHEMA,
         RETRIEVE_CASES_SCHEMA,
         REVIEW_CASE_SCHEMA,
         RUN_REGISTERED_TEST_DESCRIPTION,
@@ -86,6 +87,11 @@ def create_default_registry() -> ToolRegistry:
     )
     from .case_repository import retrieve_cases, review_case, save_case
     from .hypothesis import run_registered_test
+    from .network_tools import (
+        get_heatmap as v2_get_heatmap,
+        get_topology as v2_get_topology,
+        query_spectrum,
+    )
     from .plan_simulation import simulate_plan_candidates
     from .statistics import compare_windows
     from .user_impact import analyze_user_impact
@@ -96,7 +102,11 @@ def create_default_registry() -> ToolRegistry:
         raise RuntimeError("main.py 中没有找到有效的 TOOLS 字典")
 
     registry = ToolRegistry()
+    # 拓扑/热力图使用 V2 包装器：补齐窗口字段与版本，保留原工具名与 Schema 覆盖
+    v2_overridden = {"get_topology", "get_heatmap"}
     for name, func in mapping.items():
+        if name in v2_overridden:
+            continue
         override = TOOL_SCHEMA_OVERRIDES.get(name, {})
         registry.register(
             name,
@@ -104,6 +114,27 @@ def create_default_registry() -> ToolRegistry:
             param_schema=override.get("param_schema"),
             access=override.get("access", "read"),
         )
+    registry.register(
+        "get_topology",
+        v2_get_topology,
+        description="查询网络拓扑：返回窗口内 AP/UE 节点、连接关系及每 AP 的 UE 数量（V2 窗口字段完整）。",
+        param_schema=TOOL_SCHEMA_OVERRIDES["get_topology"]["param_schema"],
+        access="read",
+    )
+    registry.register(
+        "get_heatmap",
+        v2_get_heatmap,
+        description="查询信号热力图摘要：按指标返回网格统计、最高/最低网格与网格数（窗口最长 24 小时）。",
+        param_schema=TOOL_SCHEMA_OVERRIDES["get_heatmap"]["param_schema"],
+        access="read",
+    )
+    registry.register(
+        "query_spectrum",
+        query_spectrum,
+        description="查询原始频谱：功率/占用率统计、逐频段汇总与 AP 频谱维度判定。",
+        param_schema=QUERY_SPECTRUM_SCHEMA,
+        access="read",
+    )
     registry.register(
         "run_registered_test",
         run_registered_test,

@@ -11,6 +11,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
+from .versions import collect_version_info
+
 
 # P1（唐苗补）：指标 → 单位映射（证据五字段之一 unit 用）
 METRIC_UNITS: dict[str, str] = {
@@ -110,6 +112,8 @@ class EvidenceManager:
             "metric": metric,
             "unit": METRIC_UNITS.get(metric) if isinstance(metric, str) else None,
             "caliber": tool_name,
+            # P2：数据版本 / 仿真配置版本 / 算法与口径版本（与结果同时快照）
+            "versions": collect_version_info(),
             "observed_at": datetime.now(
                 timezone.utc
             ).isoformat(),

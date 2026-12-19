@@ -4,7 +4,7 @@ import re
 
 _STAMP = r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?"
 _PAIR = re.compile(rf"({_STAMP})\s*(?:到|至|~|～|—|-)\s*({_STAMP})(?![\d:+Z-])")
-_TOOLS = {"query_kpi", "fault_diagnosis"}
+_TOOLS = {"query_kpi", "fault_diagnosis", "query_spectrum", "get_topology", "get_heatmap"}
 
 
 def _stamp(value):

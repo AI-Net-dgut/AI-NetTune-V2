@@ -81,14 +81,20 @@ TOOL_SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
     "get_heatmap": {
         "access": "read",
         "param_schema": _schema(
-            {"scenario": SCENARIO, "win_start": WIN_START, "win_end": WIN_END},
+            {"scenario": SCENARIO, "win_start": WIN_START, "win_end": WIN_END,
+             "metric": {
+                 "type": "string",
+                 "enum": ["rsrp", "sinr", "throughput", "latency", "prb_usage"],
+                 "description": "热力指标，默认 rsrp；窗口最长 24 小时",
+             }},
             ["scenario"],
         ),
     },
     "get_topology": {
         "access": "read",
         "param_schema": _schema(
-            {"scenario": SCENARIO, "win_start": WIN_START, "win_end": WIN_END},
+            {"scenario": SCENARIO, "win_start": WIN_START, "win_end": WIN_END,
+             "ap_id": AP_ID},
             ["scenario"],
         ),
     },
@@ -303,4 +309,19 @@ REVIEW_CASE_SCHEMA: dict[str, Any] = _schema(
         "expected_version": {"type": "integer", "minimum": 1},
     },
     ["case_id", "review_status"],
+)
+
+QUERY_SPECTRUM_SCHEMA: dict[str, Any] = _schema(
+    {
+        "scenario": SCENARIO,
+        "win_start": WIN_START,
+        "win_end": WIN_END,
+        "ap_id": AP_ID,
+        "band_id": {
+            "type": "string",
+            "pattern": r"^band-\d+$",
+            "description": "频段编号，如 band-0 ~ band-49；不传表示全部频段",
+        },
+    },
+    ["scenario"],
 )
