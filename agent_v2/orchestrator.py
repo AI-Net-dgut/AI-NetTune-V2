@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any, Callable
 
 from .answer_validator import AnswerValidator
+from .metric_validator import validate_final
 from .evidence import EvidenceManager
 from .executor import ToolExecutor
 from .registry import ToolRegistry
@@ -117,7 +118,7 @@ class DynamicOrchestrator:
                 # 只使用本次执行实际产生的证据，忽略模型自报的校验结果。
                 answer = answer.strip()
                 try:
-                    check = AnswerValidator().validate(answer, evidence_manager.list_evidence())
+                    check = validate_final(answer, evidence_manager.list_evidence(), AnswerValidator())
                 except Exception as exc:
                     return build_response("error", error=f"答案校验异常 {type(exc).__name__}: {exc}")
 
@@ -166,4 +167,3 @@ class DynamicOrchestrator:
             "max_steps_reached",
             error=f"已达到最大编排步数 {self.max_steps}，仍未生成最终回答",
         )
-
