@@ -1059,24 +1059,29 @@ def _analyze_anomaly_uncached(req: AnomalyRequest):
     if user_filter:
         rows = [r for r in rows if str(r.get("user_id") or "").upper() == user_filter]
     if not rows:
+        # 无采样分支也带全 data_range / range_notice，供 V2 窗口校验统一读取。
+        _dr = {"start": _range[0], "end": _range[1]} if _range else None
         if user_filter:
             return {"code": 0, "message": "success",
                     "data": {"is_anomaly": False, "reason": f"用户 {user_filter} 在所选时段无采样",
                              "cause": f"{user_filter} 在该时间窗口没有采样数据（可能该用户不在该场景，或该时段未接入）",
                              "anomaly_type": "正常", "level": "低", "current_state": "normal",
                              "affected_aps": [], "ap_filter": ap_filter, "user_filter": user_filter,
-                             "hourly_trend": [], "ap_comparison": [], "alarm_history": []}}
+                             "hourly_trend": [], "ap_comparison": [], "alarm_history": [],
+                             "data_range": _dr, "range_notice": range_notice}}
         if ap_filter:
             return {"code": 0, "message": "success",
                     "data": {"is_anomaly": False, "reason": f"{ap_filter} 在所选时段无采样",
                              "cause": f"{ap_filter} 在该时间窗口没有采样数据",
                              "anomaly_type": "正常", "level": "低", "current_state": "normal",
                              "affected_aps": [], "ap_filter": ap_filter,
-                             "hourly_trend": [], "ap_comparison": [], "alarm_history": []}}
+                             "hourly_trend": [], "ap_comparison": [], "alarm_history": [],
+                             "data_range": _dr, "range_notice": range_notice}}
         return {"code": 0, "message": "success",
                 "data": {"is_anomaly": False, "reason": "该时间窗口无数据",
                          "cause": "该时间窗口无数据",
-                         "hourly_trend": [], "ap_comparison": [], "alarm_history": []}}
+                         "hourly_trend": [], "ap_comparison": [], "alarm_history": [],
+                         "data_range": _dr, "range_notice": range_notice}}
 
     sev_rank = {"严重": 0, "中等": 1, "低": 9}
 
@@ -1763,6 +1768,33 @@ _TOOL_TIMESTAMPS = [r["timestamp"] for r in DF] if isinstance(DF, list) and DF e
 TOOL_WINDOW_START = min(_TOOL_TIMESTAMPS) if _TOOL_TIMESTAMPS else "2026-01-01 00:00:00"
 TOOL_WINDOW_END = max(_TOOL_TIMESTAMPS) if _TOOL_TIMESTAMPS else "2026-01-03 23:59:59"
 
+
+def _network_data_range() -> dict[str, str]:
+    """query_kpi 使用的网络表支持范围（与频谱表/研判支持区间分开定义）。"""
+    if _TOOL_TIMESTAMPS:
+        return {"start": min(_TOOL_TIMESTAMPS), "end": max(_TOOL_TIMESTAMPS)}
+    return {"start": TOOL_WINDOW_START, "end": TOOL_WINDOW_END}
+
+
+def _window_against_range(win_start: str, win_end: str,
+                          bounds: dict[str, str] | None
+                          ) -> tuple[str | None, str | None, bool, bool]:
+    """把请求窗口与数据支持范围求交集。
+
+    返回 (effective_start, effective_end, clipped, fully_outside)。
+    effective 是实际用于分析的区间（交集，不是首末采样点）；完全无交集时首尾为 None。
+    """
+    if not bounds:
+        return win_start, win_end, False, False
+    lo, hi = bounds.get("start"), bounds.get("end")
+    if not lo or not hi:
+        return win_start, win_end, False, False
+    if win_end < lo or win_start > hi:
+        return None, None, True, True
+    start = max(win_start, lo)
+    end = min(win_end, hi)
+    return start, end, (start != win_start or end != win_end), False
+
 def _default_window(scenario: str):
     """AI 工具默认窗口（方案B）：跟随场景数据最新时刻往前推 24 小时。
     回放/普通场景漏传时间时，默认值永远贴近当前，避免拿到写死的 01-01~01-03 与页面口径不一致。
@@ -1856,9 +1888,29 @@ def tool_query_kpi(scenario: str, win_start: str | None = None, win_end: str | N
     win_start, win_end = win_start or TOOL_WINDOW_START, win_end or TOOL_WINDOW_END
     ap_filter = _normalize_ap(ap_id)
     user_filter = _normalize_ue(user_id)
-    # user_id 必须真正参与过滤（复查：意图抽出了 UE-03 却在分发时丢掉，
-    # 结果回答只能给整网数据，还错说"证据中没有 UE 级指标"）。
-    rows = filter_rows(scenario, win_start, win_end, ap_id=ap_filter, user_id=user_filter)
+    # 窗口四字段（docs/V2-window.md）：query_ref 保留请求口径；effective_window 是实际
+    # 参与统计的分析区间（请求 ∩ 网络表支持范围，不是首末采样点）；data_range 是网络表
+    # 支持范围（网络表 30 天，与频谱/研判的 7 天交集分开定范围）。
+    data_range = _network_data_range()
+    eff_start, eff_end, clipped, fully_outside = _window_against_range(win_start, win_end, data_range)
+    range_notice = ""
+    if fully_outside:
+        effective_window = None
+        data_status = "no_data"
+        range_notice = (f"本次请求超出网络数据支持范围 {data_range['start']} ~ {data_range['end']}，"
+                        f"未返回 KPI")
+        rows = []
+    else:
+        effective_window = {"start": eff_start, "end": eff_end}
+        if clipped:
+            range_notice = (f"请求时段超出网络数据支持范围，实际仅分析 "
+                            f"{eff_start} ~ {eff_end}")
+        # user_id 必须真正参与过滤（复查：意图抽出了 UE-03 却在分发时丢掉，
+        # 结果回答只能给整网数据，还错说"证据中没有 UE 级指标"）。
+        rows = filter_rows(scenario, eff_start, eff_end, ap_id=ap_filter, user_id=user_filter)
+        # 裁剪后仍有可分析数据时 data_status=ok，由 range_notice 与 effective_window
+        # 明确"只分析了子区间"；只有完全无数据时才标 no_data。
+        data_status = "ok" if rows else "no_data"
     subject = ap_filter or ("网络整体" if not user_filter else f"用户 {user_filter}")
     if rows:
         # 结论文案必须与数据一致：原先无论数据多差都写"整体运行平稳"，
@@ -1885,7 +1937,11 @@ def tool_query_kpi(scenario: str, win_start: str | None = None, win_end: str | N
         reply = f"截至{win_end}，未找到场景「{scenario}」在所选时段的数据。"
     return {"reply": reply, "intent": "query_kpi", "chart": None,
             "query_ref": {"scenario": scenario, "start_time": win_start, "end_time": win_end,
-                          "ap_id": ap_filter, "user_id": user_filter}}
+                          "ap_id": ap_filter, "user_id": user_filter},
+            "effective_window": effective_window,
+            "data_range": data_range,
+            "data_status": data_status,
+            "range_notice": range_notice}
 
 # ---- 工具2：故障研判（意图 → 确定性规则引擎=接口2，LLM 不参与计算，规避幻觉） ----
 def _build_fault_reply(d: dict, scenario: str, win_start: str, win_end: str) -> str:
@@ -2218,6 +2274,25 @@ def tool_fault_diagnosis(scenario: str, win_start: str | None = None, win_end: s
                                         window_end=win_end, ap_id=ap_filter,
                                         user_id=user_filter, message=message))
     d = an["data"]
+    # 窗口四字段（docs/V2-window.md）：query_ref 保留请求口径；detail 继续提供
+    # data_range/range_notice/reason（研判支持范围为网络表∩频谱表）；顶层同步暴露，
+    # 供 V2 window_validator 与前端直接读取。
+    _support = _supported_range()
+    data_range = d.get("data_range") or (
+        {"start": _support[0], "end": _support[1]} if _support else None)
+    range_notice = d.get("range_notice") or ""
+    eff_start, eff_end, _clipped, fully_outside = _window_against_range(
+        win_start, win_end, data_range)
+    effective_window = None if fully_outside else {"start": eff_start, "end": eff_end}
+    if fully_outside:
+        data_status = "no_data"
+    elif d.get("reason") and any(
+            k in str(d.get("reason")) for k in ("无采样", "无数据", "超出数据范围")):
+        data_status = "no_data"
+    else:
+        # 部分裁剪时仍对交集区间完成了研判，data_status=ok；裁剪事实由
+        # range_notice + effective_window + data_range 交给窗口校验拦截。
+        data_status = "ok"
     reply = _build_fault_reply(d, scenario, win_start, win_end)
     if ap_filter:
         # 明确回答"你问的那台"，并把同窗口其他 AP 的异常作为附加信息给出，
@@ -2244,7 +2319,11 @@ def tool_fault_diagnosis(scenario: str, win_start: str | None = None, win_end: s
             # 方案放在对话结果的顶层：前端 services/backend.ts 读的是 data.plans
             "plans": d.get("plans", []),
             "query_ref": {"scenario": scenario, "ap_id": ap_filter,
-                          "start_time": win_start, "end_time": win_end}}
+                          "start_time": win_start, "end_time": win_end},
+            "effective_window": effective_window,
+            "data_range": data_range,
+            "data_status": data_status,
+            "range_notice": range_notice}
 
 # ---- 工具3：热力图（真实：按 UE 坐标网格聚合 RSRP，ECharts heatmap 直接渲染） ----
 def tool_heatmap(scenario: str, win_start: str | None = None, win_end: str | None = None) -> dict:
@@ -2935,16 +3014,25 @@ def agent_chat(req: ChatRequest):
         try:
             v2_out = _v2_orch.run(
                 req.message,
-                context={"scenario": scenario, "window_start": req.window_start,
-                         "window_end": req.window_end, "message": req.message},
+                context={"scenario": scenario,
+                         "win_start": req.window_start, "win_end": req.window_end,
+                         "window_start": req.window_start, "window_end": req.window_end,
+                         "message": req.message},
             )
         except Exception as _v2_exc:  # noqa: BLE001 - 编排失败必须回退 V1
             v2_out = {"status": "error", "error": f"{type(_v2_exc).__name__}: {_v2_exc}"}
-        if isinstance(v2_out, dict) and v2_out.get("status") == "success":
+        # success：正常带证据链返回；validation_failed：按 docs/V2-window.md 返回空 reply
+        # 和 answer_validation（含 window/metrics/violations），不能让 V1 重新给出一份
+        # 未经验证的正常回答。error / max_steps_reached 等才回落 V1。
+        if isinstance(v2_out, dict) and v2_out.get("status") in ("success", "validation_failed"):
             v2_data = {
                 "kind": "orchestrated",
                 "reply": v2_out.get("answer") or "",
                 "v2_status": v2_out.get("status"),
+                "answer_validation": v2_out.get("answer_validation"),
+                "retry_count": v2_out.get("retry_count", 0),
+                "initial_violations": v2_out.get("initial_violations", []),
+                "v2_error": v2_out.get("error"),
                 "evidence": v2_out.get("evidence", []),          # 证据链（含五字段统一标识）
                 "evidence_summary": v2_out.get("evidence_summary", {}),
                 # 多假设核查集合（程序按注册判据算出的四态、修订关系、外部核查建议）
