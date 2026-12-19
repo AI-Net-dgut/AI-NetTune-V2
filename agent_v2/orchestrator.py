@@ -11,6 +11,7 @@ from .window_validator import validate_window
 from .evidence import EvidenceManager
 from .executor import ToolExecutor
 from .registry import ToolRegistry
+from .retry import correction_request, ensure_preserved
 
 Planner = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -25,6 +26,7 @@ class DynamicOrchestrator:
         *,
         allowed_tools: list[str] | None = None,
         max_steps: int = 6,
+        retry_once: bool = False,
     ):
         if max_steps < 1:
             raise ValueError("max_steps 必须至少为 1")
@@ -32,6 +34,9 @@ class DynamicOrchestrator:
         self.registry = registry
         self.executor = ToolExecutor(registry)
         self.planner = planner
+        if not isinstance(retry_once, bool):
+            raise TypeError('retry_once 必须是布尔值')
+        self.retry_once = retry_once
         self.max_steps = max_steps
 
         registered = {spec.name for spec in registry.list_tools()}
@@ -55,6 +60,8 @@ class DynamicOrchestrator:
 
         history: list[dict[str, Any]] = []
         evidence_manager = EvidenceManager()
+        correction = None
+        first_failure = None
         available_tools = [
             {
                 "name": spec.name,
@@ -88,6 +95,8 @@ class DynamicOrchestrator:
                 "evidence": evidence_manager.list_evidence(),
                 "evidence_summary": evidence_manager.summary(),
                 "answer_validation": answer_validation,
+                "retry_count": int(correction is not None),
+                "initial_violations": (first_failure or {}).get("violations", []),
                 "error": error,
             }
 
@@ -102,11 +111,24 @@ class DynamicOrchestrator:
                 "step": step,
                 "max_steps": self.max_steps,
             }
+            if correction is not None:
+                payload["context"]["answer_correction"] = deepcopy(correction)
+                payload["available_tools"] = []
+                payload["user_request"] = user_request + "\n请按 context.answer_correction 修订原答案，只返回 final。"
             try:
                 decision = self.planner(payload)
             except Exception as exc:
+                if correction is not None:
+                    return build_response("validation_failed", error=f"修订失败 {type(exc).__name__}",
+                                          answer_validation=first_failure)
                 return build_response("error", error=f"规划器异常 {type(exc).__name__}: {exc}")
 
+            if correction is not None and (
+                not isinstance(decision, dict) or decision.get("type") != "final"
+                or not isinstance(decision.get("answer"), str) or not decision["answer"].strip()
+            ):
+                return build_response("validation_failed", error="修订阶段仅接受非空最终回答",
+                                      answer_validation=first_failure)
             if not isinstance(decision, dict):
                 return build_response("error", error="规划器必须返回字典")
 
@@ -127,7 +149,14 @@ class DynamicOrchestrator:
 
                 if not isinstance(check, dict) or not isinstance(check.get("ok"), bool):
                     return build_response("error", error="答案校验器返回格式异常")
+                if correction is not None:
+                    check = ensure_preserved(check, correction)
                 if not check["ok"]:
+                    if self.retry_once and correction is None and step < self.max_steps:
+                        correction = correction_request(answer, evidence, user_request, context, check)
+                        if correction is not None:
+                            first_failure = check
+                            continue
                     # 校验失败时保留原因和证据，避免前端直接显示未经验证的回答。
                     return build_response(
                         "validation_failed",
