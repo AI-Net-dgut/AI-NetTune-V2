@@ -236,12 +236,13 @@ class TestOrchestratorContextDefaults(unittest.TestCase):
             if payload["step"] == 1:
                 return {"type": "tool_call", "tool": "query_kpi",
                         "arguments": {"scenario": "校园"}}
-            return {"type": "final", "answer": "完成"}
+            return {"type": "final", "answer": "完成，依据 E001。"}
 
         def fake_kpi(scenario: str, win_start: str | None = None,
                      win_end: str | None = None):
             return {"scenario": scenario, "win_start": win_start, "win_end": win_end,
-                    "metric": "rsrp", "value": -95}
+                    "metric": "rsrp", "value": -95,
+                    "query_ref": {"start_time": win_start, "end_time": win_end}}
 
         registry = ToolRegistry()
         registry.register(
@@ -314,7 +315,7 @@ class TestMultiHypothesisRunFlow(unittest.TestCase):
                             "arguments": {"scenario": "校园", "test_id": "weak_coverage",
                                           "ap_id": "AP-01", "statement": "AP-01 弱覆盖（修订）",
                                           "hypothesis_id": old_id}}
-                return {"type": "final", "answer": "完成"}
+                return {"type": "final", "answer": "完成，依据 E001、E002、E003、E004。"}
 
             orchestrator = DynamicOrchestrator(registry, planner, max_steps=6)
             result = orchestrator.run(

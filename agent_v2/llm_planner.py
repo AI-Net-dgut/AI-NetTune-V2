@@ -58,8 +58,15 @@ SYSTEM_PROMPT = """
 24. 不得自行发明判据或阈值；支持证据、反证、缺失信息只能引用工具返回值。
 25. 最终回答需逐条列出已核查假设的 hypothesis_id、命题、状态（supported/refuted/inconclusive）
     及对应 evidence_id（若工具结果有）；外部核查建议单独列为“当前不可检验”，不进入已验证结论。
+26. 每次调用 query_kpi 或 fault_diagnosis，arguments 中必须显式携带同一组 win_start/win_end，
+    并与 context 中的请求窗口一致；不得省略后让不同工具各用默认窗口。
+27. 必须检查工具返回的 effective_window（实际分析区间）、data_range（数据支持范围）、
+    data_status（no_data/insufficient_data 表示不可用）和 range_notice（裁剪提示）。
+    data_status 不可用、range_notice 非空或 effective_window 与请求窗口不一致时，
+    该证据不能当作完整时段的依据，必须说明范围受限，不得混用不同时间段的证据。
+28. 最终回答中出现的完整时间区间必须与所引用证据的 query_ref / effective_window 一致。
 
-    
+
 每次只能返回以下两种 JSON 格式之一。
 
 调用工具：
@@ -90,14 +97,17 @@ def create_llm_planner():
             "user_request": payload.get("user_request", ""),
             "context": payload.get("context", {}),
             "history": payload.get("history", []),
+# 历史工具证据与摘要
+            "evidence": payload.get("evidence", []),
+            "evidence_summary": payload.get("evidence_summary", {}),
             # 多假设核查：当前假设集合与统计摘要，供模型决定继续核查/修订/收尾
             "hypotheses": payload.get("hypotheses", []),
             "hypothesis_summary": payload.get("hypothesis_summary", {}),
-            "evidence_summary": payload.get("evidence_summary", {}),
             "available_tools": payload.get("available_tools", []),
             "current_step": payload.get("step", 1),
             "max_steps": payload.get("max_steps", 6),
         }
+
 
         user_message = (
             "请根据以下任务信息决定下一步操作。\n"
