@@ -36,7 +36,7 @@ SYSTEM_PROMPT = """
 18. 不得仅凭 evidence_id 推断数据真实性，
     必须检查对应工具的实际返回数据。
 
-    
+
 每次只能返回以下两种 JSON 格式之一。
 
 调用工具：
@@ -67,10 +67,16 @@ def create_llm_planner():
             "user_request": payload.get("user_request", ""),
             "context": payload.get("context", {}),
             "history": payload.get("history", []),
+
+            # 新增：将历史工具证据真正传给 DeepSeek
+            "evidence": payload.get("evidence", []),
+            "evidence_summary": payload.get("evidence_summary", {}),
+
             "available_tools": payload.get("available_tools", []),
             "current_step": payload.get("step", 1),
             "max_steps": payload.get("max_steps", 6),
         }
+
 
         user_message = (
             "请根据以下任务信息决定下一步操作。\n"

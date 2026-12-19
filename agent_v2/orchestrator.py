@@ -1,20 +1,20 @@
-
-"""AI-NetTune V2：动态工具编排器与证据管理集成。"""
+"""AI-NetTune V2 动态编排器，负责工具调用、证据记录和最终回答校验。"""
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any, Callable
 
+from .answer_validator import AnswerValidator
+from .evidence import EvidenceManager
 from .executor import ToolExecutor
 from .registry import ToolRegistry
-from .evidence import EvidenceManager
-
 
 Planner = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 class DynamicOrchestrator:
-    """动态调用工具，并自动记录每次工具执行证据。"""
+    """每次 run 独立管理证据，避免不同请求之间混用证据编号。"""
 
     def __init__(
         self,
@@ -25,50 +25,36 @@ class DynamicOrchestrator:
         max_steps: int = 6,
     ):
         if max_steps < 1:
-            raise ValueError("max_steps 必须大于等于 1")
+            raise ValueError("max_steps 必须至少为 1")
 
         self.registry = registry
         self.executor = ToolExecutor(registry)
         self.planner = planner
+        self.max_steps = max_steps
 
-        registered = {
-            spec.name for spec in registry.list_tools()
-        }
-
-        # 默认不开放 chat，避免普通对话入口递归调用。
+        registered = {spec.name for spec in registry.list_tools()}
+        # 默认排除聊天工具，防止模型反复调用自身。
         self.allowed_tools = (
             set(allowed_tools)
             if allowed_tools is not None
             else registered - {"chat", "tool_chat"}
         )
-
         unknown = self.allowed_tools - registered
         if unknown:
-            raise ValueError(
-                f"允许列表包含未注册工具：{sorted(unknown)}"
-            )
-
-        self.max_steps = max_steps
+            raise ValueError(f"允许列表中存在未注册工具 {sorted(unknown)}")
 
     def run(
         self,
         user_request: str,
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-
         if not isinstance(user_request, str) or not user_request.strip():
             raise ValueError("user_request 不能为空")
 
         history: list[dict[str, Any]] = []
         evidence_manager = EvidenceManager()
-
-        available_tools = []
-
-        for spec in self.registry.list_tools():
-            if spec.name not in self.allowed_tools:
-                continue
-
-            available_tools.append({
+        available_tools = [
+            {
                 "name": spec.name,
                 "description": spec.description,
                 "parameters": [
@@ -80,133 +66,104 @@ class DynamicOrchestrator:
                     }
                     for p in spec.parameters
                 ],
-            })
+            }
+            for spec in self.registry.list_tools()
+            if spec.name in self.allowed_tools
+        ]
 
         def build_response(
             status: str,
             answer: str | None = None,
             error: str | None = None,
+            answer_validation: dict[str, Any] | None = None,
         ) -> dict[str, Any]:
-            """统一构造编排结果，确保所有出口都包含证据。"""
-
+            """所有退出路径保留相同字段，未执行校验时返回 None。"""
             return {
                 "status": status,
                 "answer": answer,
                 "steps": history,
-                "tool_calls": sum(
-                    item.get("type") == "tool_result"
-                    for item in history
-                ),
+                "tool_calls": sum(item["type"] == "tool_result" for item in history),
                 "evidence": evidence_manager.list_evidence(),
                 "evidence_summary": evidence_manager.summary(),
+                "answer_validation": answer_validation,
                 "error": error,
             }
 
         for step in range(1, self.max_steps + 1):
-
-            # 每轮都向模型提供历史记录和结构化证据。
             payload = {
                 "user_request": user_request,
                 "context": context or {},
-                "history": list(history),
+                "history": deepcopy(history),
                 "evidence": evidence_manager.list_evidence(),
                 "evidence_summary": evidence_manager.summary(),
                 "available_tools": available_tools,
                 "step": step,
                 "max_steps": self.max_steps,
             }
-
             try:
                 decision = self.planner(payload)
-
             except Exception as exc:
-                return build_response(
-                    "error",
-                    error=(
-                        f"planner 执行失败："
-                        f"{type(exc).__name__}: {exc}"
-                    ),
-                )
+                return build_response("error", error=f"规划器异常 {type(exc).__name__}: {exc}")
 
             if not isinstance(decision, dict):
-                return build_response(
-                    "error",
-                    error="planner 返回值必须是字典",
-                )
+                return build_response("error", error="规划器必须返回字典")
 
             decision_type = decision.get("type")
-
-            # 模型决定结束。
             if decision_type == "final":
-
                 answer = decision.get("answer")
-
                 if not isinstance(answer, str) or not answer.strip():
+                    return build_response("error", error="最终回答必须是非空字符串")
+
+                # 只使用本次执行实际产生的证据，忽略模型自报的校验结果。
+                answer = answer.strip()
+                try:
+                    check = AnswerValidator().validate(answer, evidence_manager.list_evidence())
+                except Exception as exc:
+                    return build_response("error", error=f"答案校验异常 {type(exc).__name__}: {exc}")
+
+                if not isinstance(check, dict) or not isinstance(check.get("ok"), bool):
+                    return build_response("error", error="答案校验器返回格式异常")
+                if not check["ok"]:
+                    # 校验失败时保留原因和证据，避免前端直接显示未经验证的回答。
                     return build_response(
-                        "error",
-                        error="final 决策缺少有效 answer",
+                        "validation_failed",
+                        error="答案未通过证据校验，请查看 answer_validation.violations",
+                        answer_validation=check,
                     )
+                return build_response("success", answer=answer, answer_validation=check)
 
-                return build_response(
-                    "success",
-                    answer=answer.strip(),
-                )
-
-            # 模型决定调用工具。
             if decision_type != "tool_call":
-                return build_response(
-                    "error",
-                    error="决策类型必须为 tool_call 或 final",
-                )
+                return build_response("error", error="决策类型必须是 tool_call 或 final")
 
             tool_name = decision.get("tool")
             arguments = decision.get("arguments", {})
-
-            if (
-                not isinstance(tool_name, str)
-                or tool_name not in self.allowed_tools
-            ):
+            if not isinstance(tool_name, str) or tool_name not in self.allowed_tools:
                 history.append({
                     "type": "tool_rejected",
                     "tool": tool_name,
-                    "error": "工具未注册或不在允许调用列表中",
+                    "error": "工具未注册或未获允许",
                 })
+                return build_response("error", error=f"不允许调用工具 {tool_name}")
+            if not isinstance(arguments, dict):
+                return build_response("error", error="工具参数 arguments 必须是字典")
 
-                return build_response(
-                    "error",
-                    error=f"拒绝调用未授权工具：{tool_name}",
-                )
-
-            # 执行真实工具。
-            result = self.executor.execute(
-                tool_name,
-                arguments,
-            )
-
-            result_dict = result.to_dict()
-
-            # 每次工具执行后立即登记证据，包括失败结果。
-            evidence_record = evidence_manager.add_tool_result(
+            result = self.executor.execute(tool_name, arguments).to_dict()
+            record = evidence_manager.add_tool_result(
                 step=step,
                 tool_name=tool_name,
                 arguments=arguments,
-                result=result_dict,
+                result=result,
             )
-
-            # 保留原有 history 结构，增加证据编号。
             history.append({
                 "type": "tool_result",
                 "tool": tool_name,
-                "arguments": arguments,
-                "result": result_dict,
-                "evidence_id": evidence_record["evidence_id"],
+                "arguments": deepcopy(arguments),
+                "result": result,
+                "evidence_id": record["evidence_id"],
             })
 
-        # 达到最大决策次数，不伪造最终答案。
         return build_response(
             "max_steps_reached",
-            error=(
-                f"达到最大决策步数（{self.max_steps}），"
-                "未生成最终答复"
-            ),
+            error=f"已达到最大编排步数 {self.max_steps}，仍未生成最终回答",
         )
+
