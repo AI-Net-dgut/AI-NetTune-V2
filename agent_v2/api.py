@@ -1,0 +1,86 @@
+"""校园单窗口分析接口。保留 V1 的 code、message、data 外层结构。"""
+from datetime import datetime
+import re
+from typing import Literal
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from .orchestrator import DynamicOrchestrator
+from .registry import create_default_registry
+
+router = APIRouter()
+TOOLS = ["query_kpi", "fault_diagnosis"]
+
+
+class AnalysisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message: str = Field(min_length=1, max_length=1000)
+    scenario: Literal["校园"] = "校园"
+    window_start: str
+    window_end: str
+
+    @field_validator("window_start", "window_end")
+    @classmethod
+    def parse_time(cls, v):
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", v):
+            raise ValueError("需要 YYYY-MM-DD HH:MM:SS")
+        datetime.strptime(v, "%Y-%m-%d %H:%M:%S")
+        return v
+
+    @model_validator(mode="after")
+    def order(self):
+        if self.window_start > self.window_end:
+            raise ValueError("开始时间晚于结束时间")
+        return self
+
+
+def analyze(req, registry, planner):
+    context = dict(scenario=req.scenario, win_start=req.window_start, win_end=req.window_end)
+
+    def scoped(payload):
+        decision = planner(payload)
+        if isinstance(decision, dict) and decision.get("type") == "tool_call":
+            args = decision.get("arguments", {})
+            if isinstance(args, dict):
+                # 页面选定的场景、起止时间固定，不允许模型自行扩大窗口。
+                decision = {**decision, "arguments": {**args, **context}}
+        return decision
+
+    agent = DynamicOrchestrator(registry, scoped, allowed_tools=TOOLS,
+                                retry_once=True, max_steps=5)
+    question = (req.message + "\n仅分析页面选定的校园时间窗口，按 context 中的时间调用工具。"
+                "请先取证，指标紧跟数值及单位，每句引用对应证据，编号两侧留空格。")
+    result = agent.run(question, context)
+    status = result["status"]
+    check = result.get("answer_validation") or {}
+    if status == "error":
+        return JSONResponse(status_code=502, content={
+            "code": 50201, "message": "分析执行失败，请检查模型服务及配置", "data": None})
+    valid = set(check.get("valid_evidence", [])) & set(check.get("cited_evidence", []))
+    evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
+                 "cited": e["evidence_id"] in valid} for e in result["evidence"]]
+    if status == "success" and not (
+        check.get("ok") is True and check.get("window", {}).get("status") == "passed"
+        and any(e["cited"] and e["status"] == "success" for e in evidence)
+    ):
+        status = "validation_failed"
+        check = {**check, "ok": False, "violations": [
+            *check.get("violations", []), "缺少可核对时间的有效引用"]}
+    ok = status == "success"
+    msg = {"success": "分析完成", "validation_failed": "回答未通过校验",
+           "max_steps_reached": "已达到分析步数上限"}[status]
+    return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
+            "message": msg, "data": {"status": status, "answer": result["answer"] if ok else None,
+            "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
+            "answer_validation": check, "evidence": evidence}}
+
+
+@router.post("/api/v2/agent/chat", tags=["V2"])
+def chat_v2(req: AnalysisRequest):
+    import main
+    import llm_agent
+    if not main.ENABLE_LLM or not llm_agent.LLM_API_KEY:
+        return JSONResponse(status_code=503, content={
+            "code": 50301, "message": "模型服务未启用或未配置密钥", "data": None})
+    from .llm_planner import create_llm_planner
+    return analyze(req, create_default_registry(), create_llm_planner())
