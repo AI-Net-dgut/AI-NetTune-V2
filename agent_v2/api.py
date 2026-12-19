@@ -9,7 +9,15 @@ from .orchestrator import DynamicOrchestrator
 from .registry import create_default_registry
 
 router = APIRouter()
-TOOLS = ["query_kpi", "fault_diagnosis"]
+TOOLS = [
+    "query_kpi",
+    "fault_diagnosis",
+    "run_registered_test",
+    "compare_windows",
+    "simulate_plan_candidates",
+    "analyze_user_impact",
+    "retrieve_cases",
+]
 
 
 class AnalysisRequest(BaseModel):

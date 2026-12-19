@@ -72,13 +72,23 @@ class ToolRegistry:
 
 def create_default_registry() -> ToolRegistry:
     """基于 main.TOOLS 自动注册 7 个 V1 工具，并叠加 P0 Schema/权限；
-    额外注册 V2 方向二的多假设核查工具 run_registered_test。"""
+    额外注册 V2 多假设核查、统计、方案仿真、用户影响与历史案例工具。"""
     from .tool_specs import (
+        ANALYZE_USER_IMPACT_SCHEMA,
+        COMPARE_WINDOWS_SCHEMA,
+        RETRIEVE_CASES_SCHEMA,
+        REVIEW_CASE_SCHEMA,
         RUN_REGISTERED_TEST_DESCRIPTION,
         RUN_REGISTERED_TEST_SCHEMA,
+        SAVE_CASE_SCHEMA,
+        SIMULATE_PLAN_CANDIDATES_SCHEMA,
         TOOL_SCHEMA_OVERRIDES,
     )
+    from .case_repository import retrieve_cases, review_case, save_case
     from .hypothesis import run_registered_test
+    from .plan_simulation import simulate_plan_candidates
+    from .statistics import compare_windows
+    from .user_impact import analyze_user_impact
 
     module = importlib.import_module("main")
     mapping = getattr(module, "TOOLS", None)
@@ -100,5 +110,47 @@ def create_default_registry() -> ToolRegistry:
         description=RUN_REGISTERED_TEST_DESCRIPTION,
         param_schema=RUN_REGISTERED_TEST_SCHEMA,
         access="read",
+    )
+    registry.register(
+        "compare_windows",
+        compare_windows,
+        description="统计方法管理：计算均值/中位数/分位数，并与历史基准窗口对比（窗口默认取当前窗口之前等长时段）。",
+        param_schema=COMPARE_WINDOWS_SCHEMA,
+        access="read",
+    )
+    registry.register(
+        "simulate_plan_candidates",
+        simulate_plan_candidates,
+        description="优化方案仿真：校验候选参数、同基线逐样本仿真、计算收益分并按确定性规则排序。",
+        param_schema=SIMULATE_PLAN_CANDIDATES_SCHEMA,
+        access="read",
+    )
+    registry.register(
+        "analyze_user_impact",
+        analyze_user_impact,
+        description="用户影响分析：基于同基线仿真把 UE 分为 benefited/degraded/unknown/unchanged 四类。",
+        param_schema=ANALYZE_USER_IMPACT_SCHEMA,
+        access="read",
+    )
+    registry.register(
+        "retrieve_cases",
+        retrieve_cases,
+        description="检索历史案例（带来源、复核状态、版本与适用性提示）。",
+        param_schema=RETRIEVE_CASES_SCHEMA,
+        access="read",
+    )
+    registry.register(
+        "save_case",
+        save_case,
+        description="保存历史案例（v1，默认待复核）。",
+        param_schema=SAVE_CASE_SCHEMA,
+        access="write",
+    )
+    registry.register(
+        "review_case",
+        review_case,
+        description="更新历史案例复核状态并生成新版本。",
+        param_schema=REVIEW_CASE_SCHEMA,
+        access="write",
     )
     return registry

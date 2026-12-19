@@ -152,3 +152,155 @@ RUN_REGISTERED_TEST_SCHEMA: dict[str, Any] = _schema(
     },
     ["scenario", "test_id"],
 )
+
+# ---------- P1 统计 / 方案仿真 / 用户影响 / 历史案例工具的显式 Schema ----------
+SIM_PARAMETERS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": "仿真参数（完整目标状态由服务端按基线补齐）；范围/步长由 simulation_engine 校验",
+    "properties": {
+        "tilt": {"type": "number", "minimum": 0, "maximum": 15,
+                 "description": "天线下倾角，单位度；步长 0.5，8 -> 5 表示下调 3 度"},
+        "tx_power": {"type": "number", "minimum": 10, "maximum": 46,
+                     "description": "发射功率，单位 dBm；步长 0.5"},
+        "beam_gain": {"type": "number", "minimum": -10, "maximum": 20,
+                      "description": "波束增益，单位 dB；步长 0.5"},
+        "capacity": {"type": "string", "enum": ["none", "one_carrier", "two_carriers"],
+                     "description": "新增载波配置"},
+        "offload_pct": {"type": "number", "minimum": 0, "maximum": 100,
+                        "description": "分流比例，单位 %；步长 1"},
+    },
+    "additionalProperties": False,
+}
+
+COMPARE_WINDOWS_SCHEMA: dict[str, Any] = _schema(
+    {
+        "scenario": SCENARIO,
+        "win_start": WIN_START,
+        "win_end": WIN_END,
+        "baseline_start": {
+            "type": "string",
+            "description": "历史基准窗口开始时间；不传时按当前窗口之前紧邻的等长时段推断",
+        },
+        "baseline_end": {
+            "type": "string",
+            "description": "历史基准窗口结束时间；必须与 baseline_start 同时提供或同时省略",
+        },
+        "ap_id": AP_ID,
+        "user_id": USER_ID,
+        "metric": {
+            "type": "string",
+            "enum": ["rsrp", "sinr", "throughput", "latency", "packet_loss", "prb_usage"],
+            "description": "只统计一个指标；不传时统计全部六个指标",
+        },
+    },
+    ["scenario"],
+)
+
+SIMULATE_PLAN_CANDIDATES_SCHEMA: dict[str, Any] = _schema(
+    {
+        "scenario": SCENARIO,
+        "ap_id": AP_ID,
+        "candidates": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "候选方案数组；每个候选只需给 parameters，可带 id/name",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "maxLength": 64},
+                    "name": {"type": "string", "maxLength": 120},
+                    "parameters": SIM_PARAMETERS_SCHEMA,
+                },
+                "required": ["parameters"],
+                "additionalProperties": False,
+            },
+        },
+        "win_start": WIN_START,
+        "win_end": WIN_END,
+        "baseline": {
+            "type": "object",
+            "description": "所有候选共用的基线配置；不传时使用 simulation_engine.DEFAULT_PARAMS",
+            "properties": SIM_PARAMETERS_SCHEMA["properties"],
+            "additionalProperties": False,
+        },
+    },
+    ["scenario", "ap_id", "candidates"],
+)
+
+ANALYZE_USER_IMPACT_SCHEMA: dict[str, Any] = _schema(
+    {
+        "scenario": SCENARIO,
+        "ap_id": AP_ID,
+        "parameters": {
+            "type": "object",
+            "description": "待评估的优化参数（同基线仿真）",
+            "properties": SIM_PARAMETERS_SCHEMA["properties"],
+            "additionalProperties": False,
+        },
+        "win_start": WIN_START,
+        "win_end": WIN_END,
+        "baseline": {
+            "type": "object",
+            "description": "基线配置；不传时使用 simulation_engine.DEFAULT_PARAMS",
+            "properties": SIM_PARAMETERS_SCHEMA["properties"],
+            "additionalProperties": False,
+        },
+    },
+    ["scenario", "ap_id", "parameters"],
+)
+
+RETRIEVE_CASES_SCHEMA: dict[str, Any] = _schema(
+    {
+        "query": {"type": "string", "description": "关键词（匹配标题/摘要/症状/根因/标签）"},
+        "scenario": SCENARIO,
+        "ap_id": AP_ID,
+        "review_status": {
+            "type": "string",
+            "enum": ["pending", "approved", "rejected", "needs_revision"],
+        },
+        "tags": {"type": "array", "items": {"type": "string"}, "description": "标签筛选"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5},
+    },
+    [],
+)
+
+SAVE_CASE_SCHEMA: dict[str, Any] = _schema(
+    {
+        "title": {"type": "string", "maxLength": 200},
+        "scenario": SCENARIO,
+        "summary": {"type": "string", "maxLength": 2000},
+        "ap_id": AP_ID,
+        "user_id": USER_ID,
+        "win_start": WIN_START,
+        "win_end": WIN_END,
+        "symptoms": {"type": "string", "maxLength": 2000},
+        "root_cause": {"type": "string", "maxLength": 2000},
+        "plan": {"type": "object"},
+        "outcome": {"type": "object"},
+        "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        "source": {"type": "string", "description": "案例来源类型或来源说明"},
+        "source_ref": {"type": "string", "description": "来源引用（链接/记录号/人工说明）"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "review_status": {
+            "type": "string",
+            "enum": ["pending", "approved", "rejected", "needs_revision"],
+            "default": "pending",
+        },
+    },
+    ["title", "scenario", "summary"],
+)
+
+REVIEW_CASE_SCHEMA: dict[str, Any] = _schema(
+    {
+        "case_id": {"type": "string", "pattern": r"^CASE-[0-9a-f]{8}$"},
+        "review_status": {
+            "type": "string",
+            "enum": ["pending", "approved", "rejected", "needs_revision"],
+        },
+        "reviewer": {"type": "string", "maxLength": 80},
+        "note": {"type": "string", "maxLength": 1000},
+        "expected_version": {"type": "integer", "minimum": 1},
+    },
+    ["case_id", "review_status"],
+)

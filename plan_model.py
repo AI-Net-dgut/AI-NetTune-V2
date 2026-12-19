@@ -265,18 +265,14 @@ def _coverage(rows, d_rsrp, ap_id):
     return {"area": dict(SCENE_AREA), "cellSize": {"x": GRID, "y": GRID}, "points": points[:400]}
 
 
-def simulate(plan, rows, param_values, scope, ap_id, metric_rows=None, subject=None):
-    """用给定参数值重算仿真结果；结构等同于 plans[].simulation。"""
-    d_rsrp, d_prb = _deltas_from_values(param_values, plan)
+def apply_deltas(rows, d_rsrp, d_prb, ap_id):
+    """把同一组 (ΔRSRP, ΔPRB) 逐样本叠加到执行 AP 的采样行上。
 
-    # 用户指标按该用户逐样本计算；只改变其连接执行 AP 时的采样。
-    # 空间图与趋势保留 AP 采样，不用 AP 均值增量平移用户均值。
-    metric_rows = rows if metric_rows is None else metric_rows
-    keys = {"rsrpDbm": "rsrp", "sinrDb": "sinr", "throughputMbps": "throughput",
-            "latencyMs": "latency", "packetLossPct": "packet_loss",
-            "resourceUtilizationPct": "prb_usage"}
+    V2 的方案仿真、用户影响分析与 V1 方案仿真共用这一份转换逻辑，
+    保证同一候选方案在不同入口得到完全一致的 before/after 数据。
+    """
     adjusted = []
-    for row in metric_rows:
+    for row in rows:
         item = dict(row)
         if row.get("ap_id") == ap_id:
             transforms = {
@@ -291,6 +287,20 @@ def simulate(plan, rows, param_values, scope, ap_id, metric_rows=None, subject=N
                 value = ue.finite(row.get(field))
                 item[field] = transform(value) if value is not None else None
         adjusted.append(item)
+    return adjusted
+
+
+def simulate(plan, rows, param_values, scope, ap_id, metric_rows=None, subject=None):
+    """用给定参数值重算仿真结果；结构等同于 plans[].simulation。"""
+    d_rsrp, d_prb = _deltas_from_values(param_values, plan)
+
+    # 用户指标按该用户逐样本计算；只改变其连接执行 AP 时的采样。
+    # 空间图与趋势保留 AP 采样，不用 AP 均值增量平移用户均值。
+    metric_rows = rows if metric_rows is None else metric_rows
+    keys = {"rsrpDbm": "rsrp", "sinrDb": "sinr", "throughputMbps": "throughput",
+            "latencyMs": "latency", "packetLossPct": "packet_loss",
+            "resourceUtilizationPct": "prb_usage"}
+    adjusted = apply_deltas(metric_rows, d_rsrp, d_prb, ap_id)
     before = {key: _mean(metric_rows, field) for key, field in keys.items()}
     after = {key: _mean(adjusted, field) for key, field in keys.items()}
     subject = dict(subject or {"type": "ap", "id": ap_id})

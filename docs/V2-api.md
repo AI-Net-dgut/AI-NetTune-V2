@@ -4,7 +4,7 @@
 
 ## POST /api/v2/agent/chat
 
-请求为 application/json。页面提供明确的模拟时间，不使用电脑系统日期。仅支持校园、单次独立问题、KPI 查询与故障研判。暂不传 session_id、current_time、密钥或模型配置。
+请求为 application/json。页面提供明确的模拟时间，不使用电脑系统日期。仅支持校园、单次独立问题、KPI 查询与故障研判。暂不传 session_id、current_time、密钥或模型配置。模型可调用的只读工具白名单为：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`。`save_case`、`review_case` 属于写工具，已注册但不对聊天接口开放。
 
 ```json
 {
@@ -24,6 +24,20 @@
 - HTTP 200 且 code 为 40901 时，展示 message 和 data.answer_validation.violations，禁止展示被拒绝的答案。40902 表示达到步数上限。
 - HTTP 400 参数错误、502 执行失败、503 模型未启用时，data 可为空，展示 message。前端按纯文本渲染模型回答，避免重复点击。
 - 暂无图表、方案执行和多轮会话数据。V1 原有图表继续用原接口。
+
+## 后端 P1 工具
+
+| 工具 | 权限 | 说明 |
+| --- | --- | --- |
+| `run_registered_test` | read | 执行已注册检验并生成/修订假设记录；`external_test_required` 登记为需外部数据核查。 |
+| `compare_windows` | read | 统计均值/中位数/分位数，并与历史基准窗口对比；不传基准窗口时取当前窗口之前紧邻的等长时段。 |
+| `simulate_plan_candidates` | read | 校验候选参数，同基线逐样本仿真，按「ΔRSRP(dB) - ΔPRB(pp)/5 + Δ吞吐(%)/5 - Δ弱覆盖占比(pp)/5」确定性排序，最多 20 个候选。 |
+| `analyze_user_impact` | read | 基于同基线仿真将 UE 分为 benefited/degraded/unknown/unchanged 四类，单 UE 样本少于 5 记 unknown。 |
+| `retrieve_cases` | read | 按关键词/场景/AP/复核状态/标签检索历史案例，结果带来源与版本，仅作参考线索。 |
+| `save_case` | write | 保存 v1 历史案例，默认 `pending`，文件默认 `data/v2_cases.json`（`NETTUNE_V2_CASES_PATH` 可覆盖）。 |
+| `review_case` | write | 更新复核状态并生成新版本，可用 `expected_version` 防止覆盖。 |
+
+多假设核查与 P1 工具均返回 `query_ref`，涉及窗口时带 `effective_window`、`data_range`、`data_status`、`range_notice`。仿真与用户影响分析使用 `main.filter_rows(..., apply_sim=False)` 取原始采样，再用 `plan_model.apply_deltas` 叠加效果。
 
 ## 分工
 

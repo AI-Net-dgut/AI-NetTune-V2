@@ -1,6 +1,6 @@
 import unittest
 from pydantic import ValidationError
-from agent_v2.api import AnalysisRequest, analyze
+from agent_v2.api import TOOLS, AnalysisRequest, analyze
 from agent_v2.registry import ToolRegistry
 
 BASE = dict(message="查询校园 RSRP", window_start="2026-01-03 09:00:00", window_end="2026-01-03 10:00:00")
@@ -21,7 +21,7 @@ class TestApi(unittest.TestCase):
             self.calls.append((scenario, win_start, win_end))
             return {"reply": "RSRP均值-90.7dBm", "query_ref": {"start_time":win_start, "end_time":win_end}}
 
-        registry = ToolRegistry.from_mapping({"query_kpi":query, "fault_diagnosis":query})
+        registry = ToolRegistry.from_mapping({name: query for name in TOOLS})
         queue = iter(decisions)
 
         def planner(payload):
@@ -58,3 +58,10 @@ class TestApi(unittest.TestCase):
 
     def test_step_limit(self):
         self.assertEqual(self.execute(["tool:query_kpi"] * 5)["code"], 40902)
+
+    def test_tool_whitelist(self):
+        for name in ("run_registered_test", "compare_windows",
+                     "simulate_plan_candidates", "analyze_user_impact", "retrieve_cases"):
+            self.assertIn(name, TOOLS)
+        self.assertNotIn("save_case", TOOLS)
+        self.assertNotIn("review_case", TOOLS)
