@@ -9,10 +9,16 @@ export interface AnalysisContext {
   anomalyScope?: 'window' | 'hour' | 'none';
   selectedRisk?: string;
 }
-export function AnalysisContextBanner({ context, section }: { context: AnalysisContext; section: '问题研判' | '方案效果' }) {
+export function AnalysisContextBanner({ context, section, status }: {
+  context: AnalysisContext; section: '问题研判' | '方案效果'; status?: 'pending' | 'error';
+}) {
   const label = { current: '现存问题分析', history: '现存问题分析 · 历史回顾', forecast: '预测分析', mixed: '现存研判 + 预测分析' }[context.kind];
   return <header className="ain-workspace-context" data-kind={context.kind}>
-    <div><span>{label}</span><h2>{section}</h2><small>{context.history.scenario} · 北京时间</small></div>
+    <div><span>{label}</span><h2>{section}</h2>
+      {status && <span data-tone={status === 'error' ? 'error' : 'info'} role="status">
+        {status === 'error' ? '研判未完成' : '研判中…'}
+      </span>}
+      <small>{context.history.scenario} · 北京时间</small></div>
     {context.question && <p className="ain-workspace-question">{context.question}</p>}
     <dl>
       <div><dt>{context.kind === 'forecast' ? '参考历史' : '分析数据'}</dt><dd>{context.history.start} — {context.history.end}</dd></div>

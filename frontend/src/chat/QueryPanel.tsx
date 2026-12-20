@@ -22,20 +22,20 @@ import TimeSelectionGuide from "../replay/TimeSelectionGuide";
 import "./QueryPanel.css";
 
 const EXAMPLES = [
-  { label: "全网异常", question: "分析当前网络异常及原因，给出处理方案并比较仿真预计效果" },
-  { label: "处理优先级", question: "分析哪个 AP 的异常最需要处理，说明原因，给出方案并比较预计效果" },
-  { label: "弱覆盖", question: "分析弱覆盖异常的区域及原因，提出方案并比较预计覆盖效果" },
-  { label: "AP 拥塞", question: "分析 AP 拥塞异常及原因，提出方案并比较预计负载变化" },
-  { label: "连接分配", question: "分析用户连接分配异常及原因，提出调整方案并比较预计用户体验" },
-  { label: "未来风险", question: "预测未来120分钟可能出现的网络风险，说明依据并给出预防方案" },
+  { label: "全网异常", hint: "分析异常原因并比较方案", question: "分析当前网络异常及原因，给出处理方案并比较仿真预计效果" },
+  { label: "处理优先级", hint: "判断哪个 AP 最需要处理", question: "分析哪个 AP 的异常最需要处理，说明原因，给出方案并比较预计效果" },
+  { label: "弱覆盖", hint: "分析弱覆盖原因并比较方案", question: "分析弱覆盖异常的区域及原因，提出方案并比较预计覆盖效果" },
+  { label: "AP 拥塞", hint: "分析拥塞原因与负载变化", question: "分析 AP 拥塞异常及原因，提出方案并比较预计负载变化" },
+  { label: "连接分配", hint: "分析连接分配与体验变化", question: "分析用户连接分配异常及原因，提出调整方案并比较预计用户体验" },
+  { label: "未来风险", hint: "预测未来120分钟风险", question: "预测未来120分钟可能出现的网络风险，说明依据并给出预防方案" },
 ];
 const FORECAST_EXAMPLES = [
-  { label: "风险原因", question: "针对所选预测风险，解释可能原因与判断限制" },
-  { label: "支持证据", question: "所选预测风险有哪些支持证据和反面疑点" },
-  { label: "影响范围", question: "所选预测风险可能影响哪些AP或用户，预计何时发生" },
-  { label: "预防方案", question: "针对所选预测风险，给出可采取的预防方案和适用条件" },
-  { label: "方案对比", question: "对比所选预测风险的预防方案，说明预期效果与代价" },
-  { label: "不确定性", question: "所选预测风险有哪些不确定性，还需要补充哪些证据" },
+  { label: "风险原因", hint: "解释可能原因与判断限制", question: "针对所选预测风险，解释可能原因与判断限制" },
+  { label: "支持证据", hint: "列出支持证据与反面疑点", question: "所选预测风险有哪些支持证据和反面疑点" },
+  { label: "影响范围", hint: "判断影响对象与预计时间", question: "所选预测风险可能影响哪些AP或用户，预计何时发生" },
+  { label: "预防方案", hint: "给出预防方案与适用条件", question: "针对所选预测风险，给出可采取的预防方案和适用条件" },
+  { label: "方案对比", hint: "比较预防方案效果与代价", question: "对比所选预测风险的预防方案，说明预期效果与代价" },
+  { label: "不确定性", hint: "说明不确定性及补充证据", question: "所选预测风险有哪些不确定性，还需要补充哪些证据" },
 ];
 
 export default function QueryPanel({ query, scenario, window: scopeWindow, disabled, data,
@@ -247,10 +247,6 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
         {!workspace && !forecastMode && <ForecastComparePanel key={scope ? `${scope.scenario}|${scope.start}|${scope.end}` : "none"}
           scope={scope ?? null} disabled={disabled} archiveParentId={query.archiveId} />}
 
-        {workspace && <nav className="ain-workspace-next" aria-label="研判后续操作">
-          <span>{forecastPending || query.pending ? '研判完成后，可继续查看方案与效果。' : query.error ? query.contextRequest && analysis ? '辅助查询失败，原研判与方案仍可查看。' : '请重试本次研判后继续。' : '核对研判与证据后，继续选择方案并比较预计效果。'}</span>
-          <button type="button" className="ain-button ain-primary" disabled={!workspace.canViewPlans} onClick={workspace.showPlans}>查看方案效果 →</button>
-        </nav>}
       </section>
   );
   const planContent = (<>
@@ -293,11 +289,10 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
         <button type="button" className="ain-button" onClick={() => { setDraft(''); setSendNotice(''); onLeaveForecast?.(); }} disabled={!onLeaveForecast}>切换到现存分析</button>
       </div>
     </div>}
-    {/* 参考范围紧挨主时钟：两者都是“时间基准”设置，放在一起才能对上。
-       详细的选择方式说明移到卡片最底部，可收起。 */}
+    {/* 参考范围决定提问所用的时间基准；主时钟由顶部回放控制统一显示。
+        详细的选择方式说明移到卡片最底部，可收起。 */}
     {!forecastMode && referenceControls}
     {replay ? <div className="ain-ai-scope ain-ai-replay-scope">
-      <span>主时钟：{replay.currentTime}（北京时间）</span>
       {forecastMode ? <>
         <span>预测基准：{forecastContext?.result.baseTime ?? replay.viewTime}（北京时间）</span>
         {forecastContext && <span>关注时段：{(forecastContext.targetWindow ?? forecastContext.result.forecast).start} — {(forecastContext.targetWindow ?? forecastContext.result.forecast).end}</span>}
@@ -314,11 +309,11 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
     <div className="ain-query-examples" aria-label={forecastMode ? "预测问题示例" : "问题示例"}>
       {(forecastMode ? FORECAST_EXAMPLES : EXAMPLES).map(item => <button className="ain-query-example" key={item.label} type="button" disabled={forecastPending || query.pending || (historical && needsFutureForecast(item.question))}
         onClick={() => { setSendNotice(""); setDraft(`${scenario}：${item.question}`); inputRef.current?.focus(); }}>
-        <strong>{item.label}</strong><span>{item.question}{historical && needsFutureForecast(item.question) && <small className="ain-example-pending">历史不可用</small>}</span></button>)}
+        <strong>{item.label}</strong><span>{item.hint}{historical && needsFutureForecast(item.question) && <small className="ain-example-pending">历史不可用</small>}</span></button>)}
     </div>
     <form className="ain-query-form" onSubmit={event => { event.preventDefault(); send(); }}>
-      <label className="ain-input-label" htmlFor="ain-question">{forecastMode ? "继续提问所选预测风险" : "输入你的网络问题"}</label>
       <div className="ain-query-composer"><textarea id="ain-question" ref={inputRef} rows={2} maxLength={500} value={draft} disabled={query.pending || forecastPending}
+        aria-label={forecastMode ? "继续提问所选预测风险" : "输入你的网络问题"}
         placeholder={forecastMode ? "例如：这条预测风险为什么会发生？有哪些预防方案？" : "分析异常及原因，给出处理方案并比较仿真预计效果。"}
         onChange={event => { setSendNotice(""); setDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 100)}px`; }} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -327,14 +322,6 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
         }} /><button type="submit" className="ain-button ain-primary" disabled={sendBlocked || (!forecastMode && currentEmpty && !questionTime) || !draft.trim()}>
           {query.pending || forecastPending ? "分析中…" : "发送"}</button></div>
       <div className="ain-query-input-meta"><span>{forecastMode ? "继续分析所选预测风险 · Ctrl / Cmd + Enter" : followingLive ? (replay?.canAnalyzeQuestionTime ? "历史时间或未来预测可直接发送；未来问题会固定查看时刻并打开预测。" : "可先编辑问题；固定当前时刻后发送，主时钟播放状态不变。") : "未来问题进入预测预警；点击示例填入后可编辑 · Ctrl / Cmd + Enter"}</span><span>{draft.length}/500</span></div>
-      {/* 常驻操作提示（核查清单第 10 条）：主时钟在走时必须让人看见
-          "时钟仍在走 / 分析时刻已固定"的区别，不能只靠一次性的警告条。
-          用户要求文案精简，且不要在页面上露出 Markdown 的 ** 记号。 */}
-      {followingLive && (
-        <p className="ain-query-livehint" role="status">
-          跟随当前时直接发送即可，系统会<strong>自动固定分析时刻</strong>；带历史时间或未来预测的问题按你给的时间处理。
-        </p>
-      )}
     </form>
     {forecastMode && <p className="ain-forecast-task-note">本次提问针对所选预测风险；查看当前或历史问题，请先切换分析模式。</p>}
     {sendNotice && <p className="ain-ai-warning" role="status">{sendNotice}</p>}

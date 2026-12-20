@@ -270,8 +270,9 @@
   :root[data-theme="dark"] .ain-workspace-context .ain-workspace-question { color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-workspace-context dl { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-workspace-context dt { color: var(--ain-text-muted); }
-  :root[data-theme="dark"] .ain-workspace-next { border-top: 1px solid var(--ain-border); }
-  :root[data-theme="dark"] .ain-workspace-next > span { color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-workspace-stage-footer { border-top: 1px solid var(--ain-border); background: var(--ain-surface-2); }
+  :root[data-theme="dark"] .ain-workspace-stage-guidance { color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-data-analysis-link { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-workspace-panel .ain-forecast-review { background: var(--ain-surface); }
   :root[data-theme="dark"] .ain-workspace-empty { border: 1px solid var(--ain-border); background: var(--ain-surface-2); }
   :root[data-theme="dark"] .ain-workspace-empty p { color: var(--ain-text); }
@@ -280,10 +281,6 @@
   :root[data-theme="dark"] .ain-question-time-settings > summary:hover { color: var(--ain-text); }
   :root[data-theme="dark"] .ain-question-time-settings[open] { border: 1px solid var(--ain-border); background: var(--ain-surface-2); }
   :root[data-theme="dark"] .ain-question-time-settings p { color: var(--ain-link); }
-  @media (max-width: 1024px) {
-    :root[data-theme="dark"] .ain-workspace-mobile-actions { border-bottom: 1px solid var(--ain-border); }
-  }
-
   /* ---- components/observation/DataObservation.css ---- */
   :root[data-theme="dark"] .ain-workbench .ain-observation { color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-workbench .ain-observation button:focus-visible,
@@ -352,7 +349,6 @@
   :root[data-theme="dark"] .ain-replay-history strong { color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-history-controls { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-replay-speed-hint { color: var(--ain-link); }
-  :root[data-theme="dark"] .ain-replay-speed-guide { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-history-controls :focus-visible,
 :root[data-theme="dark"] .ain-reference-controls :focus-visible { outline: 2px solid var(--ain-focus); }
   :root[data-theme="dark"] .ain-history-range-legend { color: var(--ain-text); }
@@ -370,12 +366,6 @@
   :root[data-theme="dark"] .ain-ai-time-query-note { color: var(--ain-text-muted); }
   :root[data-theme="dark"] .ain-time-guide { border: 1px solid var(--ain-border); color: var(--ain-text); }
   :root[data-theme="dark"] .ain-time-guide strong { color: var(--ain-text); }
-  :root[data-theme="dark"] .ain-time-guide a:focus-visible,
-:root[data-theme="dark"] .ain-time-guide-future-title:focus-visible { outline: 2px solid var(--ain-focus); }
-  :root[data-theme="dark"] .ain-workbench .ain-time-guide .ain-time-guide-note { color: var(--ain-link); }
-  :root[data-theme="dark"] .ain-time-guide-future { border-top: 1px solid var(--ain-border); }
-  :root[data-theme="dark"] .ain-time-guide-future-title { color: var(--ain-text); }
-  :root[data-theme="dark"] .ain-time-guide-future > p:not(.ain-time-guide-future-title) { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-ai-view-mode { color: var(--ain-link); }
 
   /* ---- chat/QueryPanel.css ---- */
@@ -393,7 +383,6 @@
   :root[data-theme="dark"] .ain-ai-v3 .ain-query-example-row button { border: 1px solid var(--ain-border); background: var(--ain-surface-2); color: var(--ain-text); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-query-example-row button:hover:not(:disabled) { color: var(--ain-link); border-color: var(--ain-border); background: var(--ain-info-bg); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-query-example-row button > span { color: var(--ain-link); }
-  :root[data-theme="dark"] .ain-ai-v3 .ain-input-label { color: var(--ain-text); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-query-composer textarea { border: 1px solid var(--ain-border); background: var(--ain-surface-2); color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-query-input-meta { color: var(--ain-text-muted); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-workspace { border-top: 1px solid var(--ain-border); }
@@ -412,7 +401,6 @@
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-tool-reply { background: var(--ain-surface-2); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-chain-step { background: var(--ain-surface); border: 1px solid var(--ain-border); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-chain-step.is-warn { border-color: var(--ain-warning-border); background: var(--ain-warning-bg); }
-  :root[data-theme="dark"] .ain-ai-v3 .ain-query-livehint { border-left: 3px solid var(--ain-border); background: var(--ain-surface-2); color: var(--ain-text); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-chain-no { background: var(--ain-info-bg); color: var(--ain-link); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-chain-step strong { color: var(--ain-text); }
   :root[data-theme="dark"] .ain-ai-v3 .ain-ai-chain-step p { color: var(--ain-text); }
@@ -712,8 +700,6 @@
 :root[data-theme="dark"] .ain-forecast-plans .ain-forecast-brief-note { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-details { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-details > summary { color: var(--ain-link); }
-  :root[data-theme="dark"] .ain-forecast-details a,
-:root[data-theme="dark"] .ain-forecast-range-row a { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-details > summary:focus-visible { outline: 2px solid var(--ain-focus); }
   :root[data-theme="dark"] .ain-forecast-explanation { border-bottom: 1px solid var(--ain-border); }
   :root[data-theme="dark"] .ain-forecast-time-rows dt { color: var(--ain-link); }
@@ -829,17 +815,12 @@
   :root[data-theme="dark"] .ain-app.ain-shell.is-home .ain-header .ain-nav a:hover { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-app.ain-shell.is-home .ain-header .ain-nav a.active { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-app.ain-shell.is-home .ain-header .ain-header-status { color: var(--ain-link); }
-  :root[data-theme="dark"] .hp-eyebrow { background: var(--ain-surface); }
-  :root[data-theme="dark"] .hp-eyebrow-dot { background: var(--ain-info-bg); }
   :root[data-theme="dark"] .hp-btn { color: var(--ain-text-strong); }
-  :root[data-theme="dark"] .hp-meta-split { background: var(--ain-surface); }
   :root[data-theme="dark"] .hp-scene-caption { color: var(--ain-text); }
   :root[data-theme="dark"] .hp-caps { background: var(--ain-surface); }
-  :root[data-theme="dark"] .hp-cap-num { color: var(--ain-text-faint); }
   :root[data-theme="dark"] .hp-cap-icon { color: var(--ain-link); border: 1px solid var(--ain-border); }
-  :root[data-theme="dark"] .hp-cap-tags span { color: var(--ain-link); background: var(--ain-surface-2); border: 1px solid var(--ain-border); }
+  :root[data-theme="dark"] .hp-boundary { color: var(--ain-text-faint); }
   :root[data-theme="dark"] .ain-home :focus-visible { outline: 2px solid var(--ain-focus); }
-  :root[data-theme="dark"] .ain-app.ain-shell.is-home .ain-footer { background: var(--ain-info-bg); border-top: 1px solid var(--ain-border); color: var(--ain-link); }
 
   /* ============================================================
      人工整理区
@@ -920,7 +901,6 @@
     color: #fff;
     background: linear-gradient(180deg, #326fc8 0%, #24508f 100%);
   }
-  :root[data-theme="dark"] .hp-hero-meta { color: #b7c9df; }
   :root[data-theme="dark"] .hp-scene-caption { color: #a9bcd2; }
   /* 频谱 SVG 文字（浅色为 #59728f）。 */
   :root[data-theme="dark"] .ain-forecast-spectrum svg text { fill: #93a8bd; }

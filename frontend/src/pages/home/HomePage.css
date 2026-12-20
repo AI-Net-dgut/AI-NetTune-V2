@@ -28,9 +28,23 @@
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+
+  /* 首页按一屏排布：页头、内容、页脚依次占满视口，高度不足时仍可正常滚动。 */
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
 }
 
-.ain-home { margin: 0; overflow-x: clip; }
+.ain-app.ain-shell.is-home > .ain-header { flex: 0 0 auto; }
+
+.ain-home {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  overflow-x: clip;
+}
 
 /* 基础重置用 :where() 零特异性，避免压掉下面 .hp-* 组件自己的排版与配色。 */
 .ain-home :where(h1, h2, h3, p) { margin: 0; }
@@ -172,8 +186,8 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-height: min(940px, calc(100vh - 60px));
-  padding: 28px 0 132px;
+  min-height: clamp(560px, 76vh, 820px);
+  padding: 28px 0 96px;
   background:
     radial-gradient(900px 620px at 92% 0%, rgba(120, 180, 255, .2) 0%, rgba(120, 180, 255, 0) 62%),
     linear-gradient(180deg, #F9FBFF 0%, #F2F7FF 60%, #EAF2FF 100%);
@@ -271,32 +285,8 @@
 .hp-hero-inner { position: relative; z-index: 4; }
 .hp-hero-copy { max-width: 540px; padding: 26px 0; }
 
-.hp-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 6px 14px 6px 11px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  letter-spacing: .04em;
-  color: rgba(238, 247, 255, .92);
-  background: rgba(255, 255, 255, .16);
-  border: 1px solid rgba(255, 255, 255, .3);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-}
-
-.hp-eyebrow-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-  background: #BFF4FF;
-  box-shadow: 0 0 10px rgba(190, 240, 255, .95);
-}
-
 .hp-hero-copy h1 {
-  margin: 22px 0 20px;
+  margin: 0 0 28px;
   font-size: clamp(33px, 3.15vw, 50px);
   line-height: 1.18;
   letter-spacing: -.025em;
@@ -311,15 +301,7 @@
   color: transparent;
 }
 
-.hp-lead {
-  max-width: 460px;
-  font-size: 15.5px;
-  line-height: 1.95;
-  letter-spacing: .01em;
-  color: rgba(244, 250, 255, .9);
-}
-
-.hp-hero-actions { display: flex; align-items: center; gap: 14px; margin-top: 30px; }
+.hp-hero-actions { display: flex; align-items: center; gap: 14px; }
 
 .hp-btn {
   display: inline-flex;
@@ -340,18 +322,6 @@
 .hp-btn svg { width: 17px; height: 17px; transition: transform .32s; }
 .hp-btn:hover { transform: translateY(-2px); box-shadow: 0 22px 44px rgba(10, 45, 120, .36), inset 0 1px 0 #fff; }
 .hp-btn:hover svg { transform: translateX(4px); }
-
-.hp-hero-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 22px;
-  font-size: 12.5px;
-  color: rgba(232, 243, 255, .78);
-}
-
-.hp-meta-split { width: 1px; height: 11px; background: rgba(255, 255, 255, .42); }
 
 /* 场景说明（切换胶囊已按用户要求移除，这里只剩当前场景的说明文字） */
 .hp-hero-dock {
@@ -420,7 +390,7 @@
 /* ==========================================================
    四项能力
    ========================================================== */
-.hp-caps { position: relative; background: #fff; padding: 76px 0 84px; }
+.hp-caps { position: relative; background: #fff; padding: 28px 0 32px; }
 
 .hp-caps::before {
   content: "";
@@ -433,41 +403,16 @@
   pointer-events: none;
 }
 
-.hp-caps-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 38px;
-}
-
-.hp-caps-head h2 {
-  font-size: clamp(23px, 2.2vw, 31px);
-  font-weight: 800;
-  letter-spacing: -.015em;
-  color: var(--hp-ink);
-}
-
-.hp-caps-head p {
-  padding-bottom: 5px;
-  font-size: 12.5px;
-  letter-spacing: .02em;
-  color: var(--hp-muted-2);
-}
-
 .hp-caps-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--hp-line);
 }
 
-/* 卡片本身就是跨页深链的锚点（工作台「速度说明」等仍指向 #replay-guide 等 id）；
-   scroll-margin-top 给固定页头留位置。 */
 .hp-cap {
   position: relative;
   min-width: 0;
   padding: 28px 26px 24px 0;
-  scroll-margin-top: 96px;
 }
 .hp-cap:not(:first-child) { padding-left: 26px; border-left: 1px solid var(--hp-line-2); }
 
@@ -483,17 +428,6 @@
 }
 
 .hp-cap:hover::before { width: 100%; }
-
-.hp-cap-num {
-  display: block;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: .18em;
-  color: #B3C1D6;
-  transition: color .3s;
-}
-
-.hp-cap:hover .hp-cap-num { color: var(--hp-blue); }
 
 .hp-cap-icon {
   display: grid;
@@ -528,9 +462,6 @@
 }
 
 .hp-cap-desc {
-  /* 预留两行：描述压短后个别卡片只占一行，仍让四列标签与入口对齐。 */
-  min-height: 50px;
-  min-height: 2lh;
   font-size: 13.5px;
   line-height: 1.85;
   color: var(--hp-muted);
@@ -538,32 +469,17 @@
   text-wrap: balance;
 }
 
-.hp-cap-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
-
-.hp-cap-tags span {
-  padding: 3px 9px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  letter-spacing: .01em;
-  color: #6C7F9C;
-  background: #F5F8FF;
-  border: 1px solid #E8EFFA;
+.hp-boundary {
+  margin: 28px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--hp-line-2);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--hp-muted-2);
+  text-wrap: pretty;
 }
-
-/* 能力卡说明入口（details）已按用户要求移除，口径文案不再在首页展示。 */
 
 .ain-home :focus-visible { outline: 2px solid #1685FF; outline-offset: 3px; }
-
-/* ==========================================================
-   首页专属页脚（观感对齐设计稿，其他页面仍用原样式）
-   ========================================================== */
-.ain-app.ain-shell.is-home .ain-footer {
-  padding: 22px max(44px, calc((100% - 1300px) / 2));
-  background: #EEF4FF;
-  border-top: 1px solid #E2EAF7;
-  color: #7F91B0;
-  font-size: 12.5px;
-}
 
 /* ==========================================================
    分区入场（滚动到视口后再上浮，节奏交给 --d）
@@ -575,6 +491,27 @@
   0% { opacity: 0; transform: translateY(26px); }
   70% { opacity: 1; }
   100% { opacity: 1; transform: none; }
+}
+
+/* 桌面宽度下把首屏与能力区收进同一屏：能力区紧凑，hero 占剩余高度。 */
+@media (min-width: 1181px) {
+  .hp-hero {
+    flex: 1 0 auto;
+    min-height: 0;
+    padding: 16px 0 24px;
+  }
+  .hp-hero-copy { padding: 8px 0; }
+  .hp-hero-dock { bottom: 18px; }
+
+  .hp-caps { padding: 8px 0 12px; }
+
+  .hp-cap { padding: 18px 22px 14px 0; }
+  .hp-cap:not(:first-child) { padding-left: 22px; }
+  .hp-cap-icon { width: 32px; height: 32px; margin-top: 0; border-radius: 10px; }
+  .hp-cap-icon svg { width: 16px; height: 16px; }
+  .hp-cap h3 { margin: 10px 0 6px; font-size: 16px; line-height: 1.4; }
+  .hp-cap-desc { font-size: 13px; line-height: 1.65; }
+  .hp-boundary { margin-top: 14px; padding-top: 10px; font-size: 11.5px; line-height: 1.6; }
 }
 
 /* ==========================================================
@@ -632,22 +569,13 @@
 
   .hp-hero { padding: 22px 0 40px; }
   .hp-hero-copy h1 { font-size: clamp(28px, 8.4vw, 38px); }
-  .hp-lead { font-size: 14.5px; }
   .hp-btn { height: 48px; padding: 0 20px; font-size: 14.5px; }
-  .hp-cap { scroll-margin-top: 110px; }
-
-  .hp-caps { padding: 52px 0 56px; }
-  .hp-caps-head { flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 24px; }
+  .hp-caps { padding: 24px 0 28px; }
   .hp-caps-grid { grid-template-columns: 1fr; border-top: 0; }
   .hp-cap,
   .hp-cap:not(:first-child) { padding: 22px 0; border-left: 0; border-top: 1px solid var(--hp-line-2); }
-  .hp-cap-desc { min-height: 0; }
+  .hp-boundary { margin-top: 18px; font-size: 11.5px; }
 
-  .ain-app.ain-shell.is-home .ain-footer {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 18px 18px;
-  }
 }
 
 /* 手机宽度下保留品牌和主题开关，导航另起一行，避免横向拥挤。 */
@@ -674,4 +602,13 @@
 
 @media print {
   .hp-hero-sweep { display: none; }
+}
+
+/* 与一屏紧凑布局相同的桌面范围：锁定页面滚动，避免首页出现滚动条或滑动回弹。 */
+@media (min-width: 1181px) and (min-height: 600px) {
+  html.ain-home-scroll-lock,
+  body.ain-home-scroll-lock {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
 }

@@ -28,10 +28,13 @@
 .ain-workspace-context dt { color: #91a0b2; }
 .ain-workspace-context dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .ain-workspace-context-note { margin: 6px 0 0; color: #8d7d5e; font-size: 10px; line-height: 1.6; }
-.ain-workspace-next { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid #e3ecf7; }
-.ain-workspace-next > span { font-size: 11px; color: #7990aa; }
-.ain-workspace-next .ain-button { font-size: 12px; padding: 7px 12px; }
-.ain-workspace-next button:disabled { opacity: .5; cursor: not-allowed; }
+.ain-workspace-stage-footer { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; border-top: 1px solid #dce7f4; background: #fbfdff; }
+.ain-workspace-stage-guidance { flex: 1 1 240px; min-width: 0; font-size: 11px; line-height: 1.55; color: #7990aa; overflow-wrap: anywhere; }
+.ain-workspace-stage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ain-workspace-stage-footer .ain-button { font-size: 12px; padding: 7px 12px; }
+.ain-data-analysis-link { display: block; max-width: 100%; margin-top: 6px; padding: 0; border: 0; background: transparent; color: #2a6aad; font-size: 11px; line-height: 1.6; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ain-data-analysis-link:hover { text-decoration: underline; }
+.ain-data-analysis-link:focus-visible { outline: 2px solid #237aed; outline-offset: 2px; }
 .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3 .ain-ai-diagnosis-column { border: 0 !important; border-radius: 0 !important; padding: 0 !important; box-shadow: none; background: transparent !important; }
 .ain-app.ain-shell .ain-workspace-panel.ain-ai-v3 .ain-ai-column-heading { margin-bottom: 6px; padding-bottom: 0; border-bottom: 0; }
 .ain-workspace-panel .ain-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -45,7 +48,6 @@
 .ain-workspace-panel .ain-forecast-param-grid { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
 .ain-workspace-panel .ain-forecast-details .ain-reply-text p { font-size: 11px; }
 .ain-workspace-panel .ain-ai-details { margin-top: 10px; }
-.ain-workspace-mobile-actions { display: none; }
 .ain-workspace-empty { max-width: 560px; margin: clamp(12px, 4vw, 56px) auto; padding: clamp(16px, 4vw, 32px); text-align: center; border: 1px solid #d8e5f4; border-radius: 10px; background: #f7faff; }
 .ain-workspace-empty p { margin: 8px 0 16px; line-height: 1.65; color: #496681; }
 .ain-workspace-empty .ain-button { min-height: 44px; }
@@ -56,14 +58,12 @@
 .ain-question-time-settings[open] { padding: 8px 10px 9px; border: 1px solid #e1ebf6; border-radius: 8px; background: #fafcff; }
 .ain-question-time-settings[open] > summary { padding-top: 0; }
 .ain-question-time-settings p { margin: 6px 0 0; line-height: 1.6; color: #55708c; }
-.ain-app.ain-shell .ain-tabbed-workbench .ain-query-example span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-query-example span { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .ain-app.ain-shell .ain-tabbed-workbench .ain-question-time-settings .ain-time-guide { display: block; }
 .ain-app.ain-shell .ain-tabbed-workbench .ain-question-time-settings .ain-reference-hint { display: block; }
 @media (max-width: 1024px) {
   .ain-app.ain-shell .ain-tabbed-workbench > .ain-workspace-results { height: auto; max-height: none; overflow: visible; }
   .ain-workspace-tabs { border-radius: 10px 10px 0 0; }
-  .ain-workspace-mobile-actions { display: flex; justify-content: flex-end; padding: 4px 10px; border-bottom: 1px solid #e3ecf7; }
-  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-mobile-actions .ain-button { min-height: 40px; }
   .ain-workspace-body,
   .ain-workspace-body > [role="tabpanel"] { height: auto; overflow: visible; overscroll-behavior: auto; scrollbar-gutter: auto; }
   .ain-tabbed-workbench [role="tab"] { scroll-margin-top: 116px; }
@@ -73,6 +73,8 @@
   .ain-workspace-tabs > button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 8px 3px; font-size: 12px; }
   .ain-workspace-tabs > span { display: none; }
   .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3 { padding: 10px; }
+  .ain-workspace-stage-footer { padding: 8px 10px; }
+  .ain-workspace-stage-footer .ain-button { min-height: 40px; }
   .ain-workspace-context small { margin-left: 0; }
   .ain-workspace-context dl > div { grid-template-columns: 56px minmax(0, 1fr); }
 }
