@@ -273,9 +273,9 @@ GET /api/data/heatmap?scenario = 校园 \& start\_time=2026\-01\-01 00:00:00\&en
 
 - `start_time` / `end_time`：时间范围，不传则覆盖全量数据
 
-- `metric`：热力指标，可选 `rsrp` / `sinr`，默认 `rsrp`
+- `metric`：热力指标，可选 `rsrp` / `sinr` / `throughput` / `latency` / `prb_usage`，默认 `rsrp`
 
-响应（method=kriging 时为空间估计升级版；采样点 <30 或拟合失败自动降级 method=grid_mean，字段结构一致）：
+响应（method=kriging 时为空间估计升级版；缺 PyKrige、采样点 <30 或拟合失败自动降级 method=grid_mean，字段结构一致）：
 
 ```json
 {
@@ -295,7 +295,23 @@ GET /api/data/heatmap?scenario = 校园 \& start\_time=2026\-01\-01 00:00:00\&en
       [50, 30, 43.37],
       [70, 30, 44.32]
     ],
-    "sample_points": 129600
+    "sample_points": 129600,
+    "grid": {
+      "x_min": 20.0,
+      "x_max": 480.0,
+      "y_min": 20.0,
+      "y_max": 430.0,
+      "cell_size": 20.0
+    },
+    "variance_unit": "dBm^2",
+    "fallback_reason": null,
+    "min_samples": 30,
+    "summary": {
+      "weak_threshold_dbm": -105.0,
+      "weak_grid_count": 0,
+      "weak_grid_ratio": 0.0,
+      "sampled_grid_count": 504
+    }
   }
 }
 ```
@@ -305,11 +321,16 @@ GET /api/data/heatmap?scenario = 校园 \& start\_time=2026\-01\-01 00:00:00\&en
 |字段|类型|说明|
 |---|---|---|
 |metric|string|本次热力图的指标类型|
-|method|string|预测方法：`kriging`（OrdinaryKriging 空间插值，估计未测位置指标）；采样点 <30 或拟合失败时为 `grid_mean`（旧逻辑，仅输出有采样点的网格均值）|
+|method|string|预测方法：`kriging`（OrdinaryKriging 空间插值，估计未测位置指标）；缺 PyKrige、采样点 <30 或拟合失败时为 `grid_mean`（旧逻辑，仅输出有采样点的网格均值）|
 |grid\_count|int|网格点位总数。kriging 为全区域网格（504=24×21，20m 网格）；grid_mean 为有采样点的格子数|
 |values|array|网格点位数组，每项格式为 `[x坐标, y坐标, 指标预测值]`，可直接接入 ECharts heatmap 渲染|
 |variance|array \| null|kriging 时与 values 等长的方差数组 `[x, y, 方差]`，即插值置信度（数值越小越可信）；grid_mean 时为 null|
 |sample\_points|int|参与插值的 UE 采样点数|
+|grid|object|网格坐标范围与格子尺寸：`x_min` / `x_max` / `y_min` / `y_max` / `cell_size`|
+|variance\_unit|string \| null|方差单位，按指标映射：`rsrp`→`dBm^2`、`sinr`→`dB^2`、`throughput`→`Mbps^2`、`latency`→`ms^2`、`prb_usage`→`%^2`；grid_mean 时仍返回指标对应单位但 variance 为 null|
+|fallback\_reason|string \| null|仅降级为 grid_mean 时非空：`kriging_unavailable`（未加载 PyKrige）、`insufficient_samples`（有效采样点 < min_samples）、`fit_failed`（OrdinaryKriging 构造/拟合/执行失败）；kriging 时为 null|
+|min\_samples|int|Kriging 所需最小有效采样点数，当前为 30|
+|summary|object|弱覆盖统计（按本次返回的 values 网格计算）：`weak_threshold_dbm`（rsrp 固定 -105.0，其他指标为 null）、`weak_grid_count`、`weak_grid_ratio`（weak_grid_count / sampled_grid_count，保留 4 位小数）、`sampled_grid_count`（参与统计的网格数，等于 values 长度；grid_mean 为有采样网格数，kriging 为全网格数）|
 
 ## 接口 6：基础网络拓扑数据
 

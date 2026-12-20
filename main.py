@@ -3559,6 +3559,63 @@ def get_heatmap(
     return result
 
 
+HEATMAP_WEAK_RSRP_DBM = -105.0
+
+
+def _heatmap_weak_summary(metric, values):
+    """弱覆盖统计：按本次返回的 values 网格计算（与前端看到的网格口径一致）。
+
+    - rsrp: 阈值 -105 dBm，weak_grid_count / sampled_grid_count
+    - 其他指标: dBm 阈值不适用，阈值/弱覆盖计数返回 None，仍返回参与统计的网格数
+    """
+    sampled = len(values or [])
+    if metric != "rsrp":
+        return {
+            "weak_threshold_dbm": None,
+            "weak_grid_count": None,
+            "weak_grid_ratio": None,
+            "sampled_grid_count": sampled,
+        }
+    weak = 0
+    for item in values or []:
+        try:
+            if float(item[2]) < HEATMAP_WEAK_RSRP_DBM:
+                weak += 1
+        except (IndexError, TypeError, ValueError):
+            continue
+    return {
+        "weak_threshold_dbm": HEATMAP_WEAK_RSRP_DBM,
+        "weak_grid_count": weak,
+        "weak_grid_ratio": round(weak / sampled, 4) if sampled else 0.0,
+        "sampled_grid_count": sampled,
+    }
+
+
+def _heatmap_grid_meta():
+    getter = getattr(_sm, "grid_meta", None)
+    if callable(getter):
+        return getter()
+    return {
+        "x_min": 20.0, "x_max": 480.0,
+        "y_min": 20.0, "y_max": 430.0,
+        "cell_size": 20.0,
+    }
+
+
+def _heatmap_variance_unit(metric):
+    getter = getattr(_sm, "variance_unit", None)
+    if callable(getter):
+        return getter(metric)
+    return None
+
+
+def _heatmap_min_samples():
+    try:
+        return int(_sm.MIN_SAMPLES)
+    except Exception:
+        return 30
+
+
 def _get_heatmap_uncached(scenario, start_time, end_time, metric):
     # 1. 复用已加载数据集，按条件过滤
     rows = filter_rows(
@@ -3571,12 +3628,19 @@ def _get_heatmap_uncached(scenario, start_time, end_time, metric):
         return {
             "code": 0,
             "message": "success",
-            "data": {"metric": metric, "method": "grid_mean", "grid_count": 0,
-                     "values": [], "variance": None, "sample_points": 0}
+            "data": {
+                "metric": metric, "method": "grid_mean", "grid_count": 0,
+                "values": [], "variance": None, "sample_points": 0,
+                "grid": _heatmap_grid_meta(),
+                "variance_unit": _heatmap_variance_unit(metric),
+                "fallback_reason": "insufficient_samples",
+                "min_samples": _heatmap_min_samples(),
+                "summary": _heatmap_weak_summary(metric, []),
+            }
         }
 
     # 2. 空间估计：Kriging 插值（估计未测位置指标 + 方差置信度）
-    #    采样点不足或拟合失败时降级为旧逻辑"网格均值"（只输出有采样点的格子）
+    #    采样点不足、运行环境未加载 PyKrige 或拟合失败时降级为旧逻辑"网格均值"
     spatial = build_spatial(rows, metric)
     if spatial["method"] == "kriging":
         return {
@@ -3589,12 +3653,19 @@ def _get_heatmap_uncached(scenario, start_time, end_time, metric):
                 "values": spatial["values"],
                 "variance": spatial["variance"],
                 "sample_points": spatial["sample_points"],
+                "grid": spatial.get("grid") or _heatmap_grid_meta(),
+                "variance_unit": spatial.get("variance_unit") or _heatmap_variance_unit(metric),
+                "fallback_reason": None,
+                "min_samples": spatial.get("min_samples", _heatmap_min_samples()),
+                "summary": _heatmap_weak_summary(metric, spatial["values"]),
             }
         }
 
     # 3. 降级：按 UE 坐标 20m 网格聚合（与对话工具 tool_heatmap 口径一致），计算平均信号值
-    x_min, x_max, y_min, y_max = 20.0, 480.0, 20.0, 430.0
-    grid = 20.0
+    grid_meta = spatial.get("grid") or _heatmap_grid_meta()
+    x_min, x_max = float(grid_meta["x_min"]), float(grid_meta["x_max"])
+    y_min, y_max = float(grid_meta["y_min"]), float(grid_meta["y_max"])
+    grid = float(grid_meta["cell_size"])
     nx = int((x_max - x_min) // grid) + 1
     ny = int((y_max - y_min) // grid) + 1
     grid_map = {}
@@ -3625,6 +3696,11 @@ def _get_heatmap_uncached(scenario, start_time, end_time, metric):
             "values": result,
             "variance": None,
             "sample_points": spatial["sample_points"],
+            "grid": grid_meta,
+            "variance_unit": spatial.get("variance_unit") or _heatmap_variance_unit(metric),
+            "fallback_reason": spatial.get("fallback_reason") or "fit_failed",
+            "min_samples": spatial.get("min_samples", _heatmap_min_samples()),
+            "summary": _heatmap_weak_summary(metric, result),
         }
     }
 

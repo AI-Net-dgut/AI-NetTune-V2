@@ -38,7 +38,7 @@
 | `review_case` | write | 更新复核状态并生成新版本，可用 `expected_version` 防止覆盖。 |
 | `query_spectrum` | read | 查询原始频谱：功率/占用率均值、中位数、P90/P95、逐频段汇总、弱覆盖/拥塞阈值计数与每 AP 频谱判定；支持 `ap_id`、`band_id`。 |
 | `get_topology` | read | V2 拓扑摘要：返回窗口内 AP/UE 节点、去重连接与每 AP 的 UE 数量；使用 V2 窗口字段与版本。 |
-| `get_heatmap` | read | V2 热力摘要：按 `metric`（rsrp/sinr/throughput/latency/prb_usage）返回网格统计、最高/最低网格与采样数；窗口最长 24 小时，不返回完整网格矩阵。 |
+| `get_heatmap` | read | V2 热力摘要：按 `metric`（rsrp/sinr/throughput/latency/prb_usage）返回网格统计、最高/最低网格与采样数，并透传 `fallback_reason`、`variance_unit`、`grid` 与弱覆盖 `summary`；窗口最长 24 小时，不返回完整网格矩阵。 |
 
 多假设核查与 P1/P2 工具均返回 `query_ref`，涉及窗口时带 `effective_window`、`data_range`、`data_status`、`range_notice`。仿真与用户影响分析使用 `main.filter_rows(..., apply_sim=False)` 取原始采样，再用 `plan_model.apply_deltas` 叠加效果。
 
