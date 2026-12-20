@@ -72,7 +72,7 @@ python scripts/check_v2_api.py
 | 频谱表缺失 | 移走 `spectrum_7d.csv` | 启动告警；`query_spectrum` 返回 `data_status=no_data`、`range_notice` 写明未加载；KPI/研判仍可走网络表 |
 | 窗口越界/裁剪 | 请求窗口超出数据支持范围 | 工具返回 `effective_window=null`（完全越界）或裁剪后窗口并带 `range_notice`；引用该证据的回答不能通过窗口校验 |
 | 缺少 Prophet | 不安装 prophet 或临时目录不可写 | V1 时序预测 `method=moving_average`；V2 不依赖 Prophet |
-| 缺少 PyKrige | 不安装 PyKrige | `get_heatmap` 返回 `method_name=grid_mean`；接口字段结构不变 |
+| 缺少 PyKrige | 不安装 PyKrige | `get_heatmap` 返回 `method_name=grid_mean`、`fallback_reason=kriging_unavailable`；接口字段结构不变 |
 | 窗口过长（热力图） | `get_heatmap` 窗口 > 24 小时 | 工具报错/执行失败，不占用 Kriging 长时间计算 |
 | 案例文件只读 | 将 `NETTUNE_V2_CASES_PATH` 指向只读路径 | `save_case`/`review_case` 返回工具错误；检索仍可读已有案例 |
 
