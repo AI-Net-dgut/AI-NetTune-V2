@@ -170,7 +170,6 @@ export default function SpatialFrameGrid({
     <header><h4>区域电磁态势序列</h4>{metricControl}</header>
     <div className="ain-spatial-load-state" role={error ? "alert" : "status"}>
       <p>{error ? `区域态势暂不可用：${error}` : `正在计算${metricLabel}区域态势帧序列……`}</p>
-      <p>基准：{baseTime}（北京时间）</p>
       {error && <button type="button" className="ain-button" onClick={() => setAttempt(n => n + 1)}>重试加载</button>}
     </div>
   </section>;
@@ -200,25 +199,21 @@ export default function SpatialFrameGrid({
           {/* 缺字段时 numeric() 会给出 NaN，直接 toFixed 会在界面上渲染出
               "每帧 NaN 分钟""区域 X NaN~NaN m"（独立审计 P3）。这里统一兜底成"?"。 */}
           {metricLabel} · {all.length ? `色阶 ${min.toFixed(0)}~${max.toFixed(0)}${unit}` : "暂无有效数值"} ·
-          每帧 {num(series.frameMinutes)} 分钟 ·
-          <strong className="ain-spatial-cover">
-            覆盖 未来 {num(series.future.length * series.frameMinutes)} 分钟
-          </strong>
-          · 区域 X {num(series.xRange[0])}~{num(series.xRange[1])} m
+          每帧 {num(series.frameMinutes)} 分钟 · 区域 X {num(series.xRange[0])}~{num(series.xRange[1])} m
         </span>
         {/* 预测时长不在这里单独提供下拉：弹窗顶部那一个才是权威控件（它驱动接口11
             重新预测），本组件只按它换算每帧时长，避免两个下拉各说各话。 */}
       </header>
       <div className="ain-spatial-caption">
-        <span>空间 KPI 估计（当前配置下的网络 KPI 视图）；频谱预警另属**原始频谱参考风险**，未模拟配置影响。</span>
+        <span>空间 KPI 估计（当前配置下的网络 KPI 视图）；频谱预警另属<strong>原始频谱参考风险</strong>，未模拟配置影响。</span>
         <details className="ain-spatial-help">
           <summary>图表说明</summary>
           <p>每个格子为该位置网络 KPI 的插值估计，用于观察区域变化；上方预警按频谱逐频段数值判定，不能仅凭此图颜色判断是否触发告警。</p>
           <p>每帧 {num(series.frameMinutes)} 分钟；本图历史范围：{series.past[0]?.start ?? "无历史帧"} — {series.past.at(-1)?.end ?? baseTime}。
-            调整查看未来范围会改变每帧时长和历史取样范围。本图与弹窗顶部的参考历史是两套窗口。</p>
+            调整未来范围会改变每帧时长和历史取样范围。本图与上方“回看”窗口是两套范围。</p>
           {/* 采样与插值必须说清（核查清单第 8 条）：26×26 网格不等于 676 个位置都真有测量，
               数据来自 3 个移动 UE 的有限轨迹 + IDW 插值 + 逐格外推。 */}
-          <p><strong>颜色怎么读</strong>：{metricLabel} 的色阶在**全部帧上统一计算**，所以可直接跨帧比颜色。
+          <p><strong>颜色怎么读</strong>：{metricLabel} 的色阶在<strong>全部帧上统一计算</strong>，所以可直接跨帧比颜色。
             以 RSRP 为例：<strong>黄＝覆盖好</strong>（−80 dBm 以上）、<strong>蓝＝覆盖差</strong>（−110 dBm 以下）；
             因此"从黄到蓝"表示该区域覆盖在变差（例如故障开始的那几帧）。</p>
           <p><strong>采样与插值</strong>：原始数据只有 3 个移动 UE 的轨迹采样，网格由 IDW 插值生成，

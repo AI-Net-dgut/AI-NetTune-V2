@@ -41,13 +41,6 @@
   color: #7890ab;
 }
 
-/* .ain-spatial-horizon 已随组件内下拉一并移除：预测时长统一由弹窗顶部控件控制 */
-
-.ain-spatial-cover {
-  color: #a8661c;
-  font-weight: 600;
-}
-
 /* 维度标签：说明本图来自网络表、属于"空间维度" */
 .ain-spatial-dim {
   padding: 1px 6px;

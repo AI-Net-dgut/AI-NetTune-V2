@@ -14,6 +14,15 @@ import { fetchSimConfig, toEpoch } from '../services/backend';
 import "./ForecastDialog.css";
 
 const level = { high: "高", medium: "中", low: "低" };
+function compactTimeRange(start: string, end: string) {
+  if (!start || !end) return "";
+  return start.slice(0, 10) === end.slice(0, 10)
+    ? `${start.slice(0, 10)} ${start.slice(11, 16)}–${end.slice(11, 16)}`
+    : `${start.slice(0, 16)}–${end.slice(0, 16)}`;
+}
+function compactEndTime(end: string, base: string) {
+  return end.slice(0, 10) === base.slice(0, 10) ? end.slice(11, 16) : end.slice(0, 16);
+}
 export default function ForecastDialog({ request, result, pending, error, onClose, onRefresh, onAnalyze, canAnalyze, fixedView = false,
   follow = false, onToggleFollow, followStepMinutes = 5, onHorizonChange, currentTime }: {
   request: ForecastRequest; result: ForecastResult | null; pending: boolean; error: string;
@@ -52,6 +61,11 @@ export default function ForecastDialog({ request, result, pending, error, onClos
   /* eslint-enable react-hooks/preserve-manual-memoization */
   const demo = result?.source === "demo";
   const noRiskToReview = Boolean(result && (request.targetWindow || result.integrationNotice) && !scopedAlerts.length);
+  const noRiskMessage = request.targetWindow
+    ? "没有与关注时段相交的频谱阈值预警；这不表示未来一定没有故障。"
+    : result?.integrationNotice
+      ? "当前规则未触发持续性频谱阈值预警；这不代表未来没有故障，也不能排除其他网络异常。"
+      : result?.message || "可继续查看频谱态势和指标变化，定期刷新预测。";
   const horizons = [...new Set<number>([...FORECAST_HORIZONS, request.horizonMinutes])].sort((a, b) => a - b);
   const shownBaseTime = result?.baseTime ?? request.baseTime;
   const shownHistory = result?.history ?? request.history;
@@ -102,33 +116,34 @@ export default function ForecastDialog({ request, result, pending, error, onClos
         </div></header>
       <div className="ain-forecast-dialog-body" aria-busy={pending}>
         <div className="ain-forecast-context" id="ain-forecast-context">
-          <div className="ain-forecast-context-heading"><strong>结果基准：{shownBaseTime}</strong>
-            <span>{fixedView ? "固定分析时刻" : follow ? `播放中每 ${followStepMinutes} 分钟更新` : "固定查看"}{ageMinutes > 0 ? ` · 距主时钟 ${ageMinutes} 分钟` : ""}</span></div>
-          <dl className="ain-forecast-time-rows">
-            <div><dt>参考历史</dt><dd>{shownHistory.start} — {shownHistory.end}</dd></div>
-            <div><dt>预测范围</dt><dd>{result ? `${result.forecast.start} — ${result.forecast.end}` : `${request.baseTime}之后${request.horizonMinutes}分钟`}</dd></div>
-          </dl>
-          {/* 复查 P1-9：预计发生时间是**趋势外推**，误差可达数分钟，不能呈现为精确倒计时。 */}
-          <p className="ain-ai-note">口径：预计越阈时刻为<strong>趋势估计</strong>（基于近期走势外推），
-            与真实越阈时刻可能有数分钟偏差；提高刷新频率不会改变该误差，请按"提前量参考"使用。</p>
+          <div className="ain-forecast-time-header">
+            <div className="ain-forecast-time-summary">
+              <span><strong>回看</strong> {compactTimeRange(shownHistory.start, shownHistory.end)}</span>
+              <i aria-hidden="true">→</i>
+              <span><strong>基准</strong> {shownBaseTime}</span>
+              <i aria-hidden="true">→</i>
+              <span><strong>未来</strong>
+                {onHorizonChange ? <select className="ain-forecast-horizon-select" aria-label="查看未来范围"
+                  value={request.horizonMinutes} disabled={pending} onChange={event => onHorizonChange(Number(event.target.value))}>
+                  {horizons.map(minutes => <option key={minutes} value={minutes}>
+                    {minutes}分钟{minutes === 1440 ? '（24小时）' : ''}{minutes > 360 ? ' · 长期外推' : ''}
+                  </option>)}
+                </select> : <strong>{request.horizonMinutes} 分钟</strong>}
+                {result && <em>至 {compactEndTime(result.forecast.end, shownBaseTime)}</em>}
+              </span>
+            </div>
+            <span className="ain-forecast-context-mode">{fixedView ? "固定分析" : follow ? `跟随主时钟，每 ${followStepMinutes} 分钟更新` : "固定查看"}{ageMinutes > 0 ? ` · 距主时钟 ${ageMinutes} 分钟` : ""}</span>
+          </div>
+          <p className="ain-forecast-context-hint">覆盖范围指预测到哪个时刻，不等于提前预警时间；未来为趋势外推。</p>
           {request.question && <p>本次提问：{request.question}</p>}
           {request.targetWindow && <p>关注时段：{request.targetWindow.start} — {request.targetWindow.end}</p>}
           {windowUncovered && <p className="ain-ai-warning" role="status">
-            关注时段 {request.targetWindow!.start} — {request.targetWindow!.end} 已超出本次预测范围，
-            请加长预测时长或重新选择关注时段；下方风险按当前预测范围展示，不代表原关注时段。
+            关注时段 {request.targetWindow!.start} — {request.targetWindow!.end} 已超出本次预测窗口，
+            请延长预测时长或调整关注时段；下方展示的是当前窗口内的结果。
           </p>}
-          <div className="ain-forecast-range-row">
-            {onHorizonChange && <label className="ain-forecast-horizon">查看未来
-              <select aria-label="查看未来范围" value={request.horizonMinutes} disabled={pending} onChange={event => onHorizonChange(Number(event.target.value))}>
-                {horizons.map(minutes => <option key={minutes} value={minutes}>
-                  {minutes}分钟{minutes === 1440 ? '（24小时）' : ''}{minutes > 360 ? ' · 长期外推' : ''}
-                </option>)}
-              </select></label>}
-            <span>覆盖范围 ≠ 提前预警时间</span>
-          </div>
         </div>
         {demo && <p className="ain-forecast-demo" role="status">示例预览：预测模型尚未接入，以下数值与阈值仅用于展示布局，不代表当前网络预测。</p>}
-        {pending && <div className="ain-forecast-state" role="status"><strong>正在生成预测…</strong><p>请求基准：{request.baseTime}；仅使用该基准及以前的数据。{result && '下方保留上一轮有效结果，其基准以上方标识为准。'}</p></div>}
+        {pending && <div className="ain-forecast-state" role="status"><strong>正在生成预测…</strong><p>基准：{request.baseTime}；仅使用该基准及以前的数据。{result && '下方保留上一轮有效结果，其基准以上方标识为准。'}</p></div>}
         {error && <div className="ain-forecast-state is-error" role="alert"><strong>预测暂未更新</strong><p>{error}{result && ' 下方是上一轮结果，尚未更新。'}</p><button type="button" onClick={onRefresh}>重试预测</button></div>}
         {result && <>
           <details className="ain-forecast-details ain-forecast-explanation">
@@ -141,13 +156,13 @@ export default function ForecastDialog({ request, result, pending, error, onClos
             {request.targetWindow && <p>本次仅展示与关注时段相交的风险。</p>}
             {result.integrationNotice && <p>频谱风险阈值：逐频段功率 &lt; −95 dBm，至少40/50个频段越阈且连续不少于3分钟，或占用率 &gt; 80%。网络 KPI 异常可另交给 AI 研判核对。</p>}
           </details>
-          {result.status !== "ready" ? <div className="ain-forecast-state" role="status"><strong>{result.status === "insufficient_data" ? "该场景/该时刻暂无可用数据" : "预测服务暂不可用"}</strong><p>{result.message || "当前不能生成可靠预测，请更换场景、时间或稍后重试。"}</p><p className="ain-ai-note">这不是"无风险"，而是**无法判断**：请换一个场景/时刻，或在数据覆盖范围内再试。</p></div> : <>
+          {result.status !== "ready" ? <div className="ain-forecast-state" role="status"><strong>{result.status === "insufficient_data" ? "该场景/该时刻暂无可用数据" : "预测服务暂不可用"}</strong><p>{result.message || "当前不能生成可靠预测，请更换场景、时间或稍后重试。"}</p><p className="ain-ai-note">这不是"无风险"，而是<strong>无法判断</strong>：请换一个场景/时刻，或在数据覆盖范围内再试。</p></div> : <>
             {scopedAlerts.length > 1 && <div className="ain-forecast-risk-tabs" aria-label="选择关注风险">{scopedAlerts.map(a => <button type="button" key={a.id} aria-label={`查看${a.target}的预测风险`} aria-pressed={a.id === alert?.id} onClick={() => setSelected(a.id)}>{a.target} · {a.title}</button>)}</div>}
             <section className={`ain-forecast-summary${alert ? "" : " is-normal"}`} aria-label="预警摘要">
-              <div><h3>{alert ? (alert.title.includes(alert.target) ? alert.title : `${alert.target} · ${alert.title}`) : request.targetWindow ? '关注时段未触发风险提示' : result.integrationNotice ? "当前未触发风险提示" : "预测范围内未发现明显风险"}</h3>{alert && <span data-level={alert.severity}>{level[alert.severity]}风险</span>}</div>
-              <p>{alert?.summary || (request.targetWindow ? '没有与关注时段相交的预警；这不表示未来一定没有故障。' : result.message) || "可继续查看频谱态势和指标变化，定期刷新预测。"}</p>
+              <div><h3>{alert ? (alert.title.includes(alert.target) ? alert.title : `${alert.target} · ${alert.title}`) : request.targetWindow ? '关注时段未触发风险提示' : result.integrationNotice ? "当前未触发风险提示" : "未发现明显风险"}</h3>{alert && <span data-level={alert.severity}>{level[alert.severity]}风险</span>}</div>
+              <p>{alert?.summary || noRiskMessage}</p>
               {alert && <small>预计时段：{alert.start} — {alert.end} · {leadText} · 详细原因与建议可交给AI研判</small>}
-              {!alert && <small>{result.integrationNotice ? "仅为频谱阈值提示，不能排除其他网络异常。" : "未触发提示不代表未来一定没有故障。"}</small>}
+              {!alert && !result.integrationNotice && !request.targetWindow && <small>未触发提示不代表未来一定没有故障。</small>}
             </section>
             <div className="ain-forecast-chart-stack">
               {/* 区域电磁态势序列提到弹窗层级、放在频谱三视图之前：
@@ -173,7 +188,7 @@ export default function ForecastDialog({ request, result, pending, error, onClos
           </>}
         </>}
       </div>
-      <footer className="ain-forecast-dialog-footer"><span>{demo ? "示例研判不会调用大模型" : noRiskToReview && result?.status === "ready" ? "预测窗口内无越阈风险，仍可交给 AI 说明趋势与不确定性" : "详细原因、证据与预防方案在AI区查看"}</span><div><button type="button" className="ain-forecast-primary" disabled={!canAnalyze || pending || Boolean(error) || result?.status !== "ready"} onClick={() => { if (result) onAnalyze({ result, alertId: alert?.id ?? null, question: request.question, targetWindow: request.targetWindow }); }}>交给AI详细研判</button><button type="button" onClick={onClose}>关闭</button></div></footer>
+      <footer className="ain-forecast-dialog-footer"><span>{demo ? "示例研判不会调用大模型" : noRiskToReview && result?.status === "ready" ? "可继续交给 AI 说明趋势与不确定性" : "详细原因、证据与预防方案在AI区查看"}</span><div><button type="button" className="ain-forecast-primary" disabled={!canAnalyze || pending || Boolean(error) || result?.status !== "ready"} onClick={() => { if (result) onAnalyze({ result, alertId: alert?.id ?? null, question: request.question, targetWindow: request.targetWindow }); }}>交给AI详细研判</button><button type="button" onClick={onClose}>关闭</button></div></footer>
     </section>
   </div>;
   return typeof document === "undefined" ? content : createPortal(content, document.body);
