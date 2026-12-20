@@ -124,8 +124,6 @@
 .ain-forecast-details > summary { width: fit-content; color: #3975b7; cursor: pointer; padding: 3px 0; }
 .ain-forecast-details[open] > summary { margin-bottom: 5px; }
 .ain-forecast-details p { margin: 5px 0; }
-.ain-forecast-details a, .ain-forecast-range-row a { color: #2874bf; text-decoration: none; }
-.ain-forecast-details a:hover, .ain-forecast-range-row a:hover { text-decoration: underline; }
 .ain-forecast-details > summary:focus-visible { outline: 2px solid #4389ec; outline-offset: 2px; }
 .ain-forecast-explanation { border-bottom: 1px solid #e5edf7; padding-bottom: 5px; }
 .ain-forecast-time-rows { display: grid; gap: 2px; margin: 4px 0; }

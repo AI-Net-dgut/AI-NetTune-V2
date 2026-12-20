@@ -2,7 +2,6 @@ import { forecastRecordIds } from '../history/store';
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { WorkbenchActivityContext } from "../replay/WorkbenchActivityContext";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
 import { ReplyText } from "../chat/DiagnosisAnswer";
 import ChartPanel from "../components/charts/ChartPanel";
 import { useChartPalette } from "../theme/chartPalette";
@@ -126,7 +125,6 @@ export default function ForecastDialog({ request, result, pending, error, onClos
                 </option>)}
               </select></label>}
             <span>覆盖范围 ≠ 提前预警时间</span>
-            <Link to="/#forecast-guide">使用说明</Link>
           </div>
         </div>
         {demo && <p className="ain-forecast-demo" role="status">示例预览：预测模型尚未接入，以下数值与阈值仅用于展示布局，不代表当前网络预测。</p>}

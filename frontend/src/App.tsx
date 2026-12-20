@@ -25,6 +25,17 @@ export default function App() {
     const frame = requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
     return () => cancelAnimationFrame(frame);
   }, [workbenchActive]);
+  useEffect(() => {
+    // 首页一屏模式禁止整页滚动；离开首页或窗口过小时仍可正常浏览。
+    const root = document.documentElement;
+    const body = document.body;
+    root.classList.toggle("ain-home-scroll-lock", homeActive);
+    body.classList.toggle("ain-home-scroll-lock", homeActive);
+    return () => {
+      root.classList.remove("ain-home-scroll-lock");
+      body.classList.remove("ain-home-scroll-lock");
+    };
+  }, [homeActive]);
   return (
     <div className={`ain-app ain-shell${homeActive ? " is-home" : ""}`}>
       {/* 低调的基站与信号背景，不接收鼠标操作 */}
@@ -112,14 +123,16 @@ export default function App() {
         </WorkbenchActivityContext.Provider>
       )}
 
-      <footer className="ain-footer">
-        <span>
-          AI-NetTune · 观察网络，研判原因，比较预计效果
-        </span>
-        <span>
-          数据来源与分析范围以工作台标识为准
-        </span>
-      </footer>
+            {!homeActive && (
+        <footer className="ain-footer">
+          <span>
+            AI-NetTune · 观察网络，研判原因，比较预计效果
+          </span>
+          <span>
+            数据来源与分析范围以工作台标识为准
+          </span>
+        </footer>
+      )}
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import type { ReplayConfig } from "./config";
-import { Link } from "react-router-dom";
 import { REPLAY_SPEEDS } from "./config";
 import type { ReplayAction, ReplayState } from "./replayState";
 import { formatReplayTime } from "./replayState";
@@ -26,7 +25,6 @@ export default function ReplayControls({ state, act, loading, onReload, config, 
             onChange={event => act({ type: "speed", value: Number(event.target.value) })}>
             {REPLAY_SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}</select></label>
           <span className="ain-replay-speed-hint">每秒推进 {Math.round((60 / config.realSecondsPerMinute) * state.speed)} 秒</span>
-          <Link className="ain-replay-speed-guide" to="/#replay-guide">速度说明</Link>
         </div>
         <button className="ain-button" type="button" disabled={disabled} onClick={() => act({ type: "restart" })}>重新开始</button>
         <label className="ain-replay-loop"><input type="checkbox" checked={state.loop} disabled={loading || !state.ready}
