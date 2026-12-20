@@ -213,7 +213,7 @@ export function compactPayload(kind: RecordKind, value: unknown): unknown {
     };
     const plan = (v: unknown) => {
         const r = object(v);
-        return { id: r.id, name: r.name, description: r.description, scope: r.scope, objectIds: r.objectIds, parameters: r.parameters,
+        return { id: r.id, name: r.name, description: r.description, scope: r.scope, objectIds: r.objectIds, parameters: r.parameters, goals: r.goals,
             tasks: r.tasks, conditions: r.conditions, tradeoffs: r.tradeoffs, simulation: effect(r.simulation),
             // 预测来源方案要留住依据，否则记录里对不上 forecastId/basisWindow（独立审计 P3）
             origin: r.origin, basis: r.basis, baseId: r.baseId, subject: r.subject, goal: r.goal };

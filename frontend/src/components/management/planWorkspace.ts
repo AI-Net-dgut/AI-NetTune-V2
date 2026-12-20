@@ -4,6 +4,16 @@ import { sameQueryScope } from '../../chat/diagnosisModel';
 export function initialParameterValues(plan: TreatmentPlan): Record<string, string> {
   return Object.fromEntries(plan.parameters.map(p => [p.id, p.suggestedValue === null ? '' : String(p.suggestedValue)]));
 }
+/** 当前输入是否仍为系统建议值；只用于界面标注，不代替参数校验。 */
+export function usesSuggestedValues(plan: TreatmentPlan, values: Record<string, string>): boolean {
+  return plan.parameters.every(p => {
+    const raw = values[p.id] ?? '';
+    if (p.type === 'number') {
+      return raw.trim() !== '' && p.suggestedValue !== null && Number(raw) === Number(p.suggestedValue);
+    }
+    return raw === String(p.suggestedValue ?? '');
+  });
+}
 export function validateParameter(p: PlanParameter, text: string): string {
   if (!p.editable && text !== String(p.suggestedValue ?? '')) return '此参数不允许编辑';
   if (!text.trim()) return '请填写建议值';
