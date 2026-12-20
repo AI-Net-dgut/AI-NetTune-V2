@@ -37,8 +37,14 @@ class TestApi(unittest.TestCase):
         r = self.execute(["tool:query_kpi", GOOD])
         self.assertEqual(r["code"], 0)
         self.assertEqual(self.calls, [("校园", BASE["window_start"], BASE["window_end"])])
-        self.assertTrue(r["data"]["evidence"][0]["cited"])
-        self.assertNotIn("steps", r["data"])
+        data = r["data"]
+        self.assertEqual(data["answer"], GOOD)
+        self.assertIn("versions", data)
+        self.assertEqual(data["versions"]["schema"], "versions-v1")
+        self.assertEqual(data["evidence"][0]["id"], "E001")
+        self.assertTrue(data["evidence"][0]["cited"])
+        self.assertIn("versions", data["evidence"][0])
+        self.assertNotIn("steps", data)
         self.assertNotIn("reply", str(r))
 
     def test_no_evidence(self):
@@ -88,3 +94,52 @@ class TestApi(unittest.TestCase):
             r = chat_v2(AnalysisRequest(**BASE))
         self.assertEqual(r.status_code, 503)
         self.assertEqual(json.loads(r.body)["code"], 50301)
+
+    def test_readonly_window_tools_pass_independent_validation(self):
+        from datetime import datetime, timedelta
+
+        def single(scenario: str, win_start: str, win_end: str):
+            return {
+                "reply": "ok",
+                "query_ref": {"start_time": win_start, "end_time": win_end},
+                "effective_window": {"start": win_start, "end": win_end},
+                "data_range": {"start": "2026-01-01 00:00:00", "end": "2026-01-31 23:59:00"},
+                "data_status": "ok",
+                "range_notice": "",
+            }
+
+        def compare(scenario: str, win_start: str, win_end: str):
+            start = datetime.strptime(win_start, "%Y-%m-%d %H:%M:%S")
+            end = datetime.strptime(win_end, "%Y-%m-%d %H:%M:%S")
+            base_end = start - timedelta(seconds=1)
+            base_start = base_end - (end - start)
+            bs = base_start.strftime("%Y-%m-%d %H:%M:%S")
+            be = base_end.strftime("%Y-%m-%d %H:%M:%S")
+            return {
+                "reply": "ok",
+                "query_ref": {"start_time": win_start, "end_time": win_end,
+                              "baseline_start": bs, "baseline_end": be},
+                "effective_window": {"start": win_start, "end": win_end},
+                "data_range": {"start": "2026-01-01 00:00:00", "end": "2026-01-31 23:59:00"},
+                "data_status": "ok",
+                "range_notice": "基准窗口未提供，按当前窗口之前紧邻的等长时段推断",
+                "current_window": {"requested": {"start": win_start, "end": win_end},
+                                   "effective": {"start": win_start, "end": win_end}},
+                "baseline_window": {"requested": {"start": bs, "end": be},
+                                    "effective": {"start": bs, "end": be}},
+            }
+
+        mapping = {name: single for name in TOOLS}
+        mapping["compare_windows"] = compare
+        for tool in ("run_registered_test", "simulate_plan_candidates",
+                     "analyze_user_impact", "compare_windows"):
+            with self.subTest(tool=tool):
+                decisions = iter([
+                    {"type": "tool_call", "tool": tool, "arguments": {}},
+                    {"type": "final", "answer": "分析完成，依据 E001 。"},
+                ])
+                r = analyze(AnalysisRequest(**BASE), ToolRegistry.from_mapping(mapping),
+                            lambda payload: next(decisions))
+                self.assertEqual(r["code"], 0, r)
+                self.assertEqual(r["data"]["answer_validation"]["window"]["status"], "passed")
+                self.assertEqual(r["data"]["evidence"][0]["cited"], True)

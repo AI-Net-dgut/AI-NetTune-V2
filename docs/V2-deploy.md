@@ -78,8 +78,9 @@ python scripts/check_v2_api.py
 
 ## 5. 当前验收基线
 
-- 单元测试：`tests.test_v2_api`、`tests.test_agent_v2`、`tests.test_orchestrator`、`tests.test_evidence`、`tests.test_llm_planner_evidence`、`tests.test_answer_validator`、`tests.test_metric_validator`、`tests.test_window_validator`、`tests.test_retry`、`tests.test_tool_window_fields`、`tests.test_v2_backend_extensions`、`tests.test_v2_p1_modules`、`tests.test_v2_p2_tools` 共 120 项通过。
+- 单元测试：`tests.test_v2_api`、`tests.test_agent_v2`、`tests.test_orchestrator`、`tests.test_evidence`、`tests.test_llm_planner_evidence`、`tests.test_answer_validator`、`tests.test_metric_validator`、`tests.test_window_validator`、`tests.test_retry`、`tests.test_tool_window_fields`、`tests.test_v2_backend_extensions`、`tests.test_v2_p1_modules`、`tests.test_v2_p2_tools` 共 130 项通过。
 - 工具注册：默认 registry 15 个工具，其中只读白名单 10 个：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`、`query_spectrum`、`get_topology`、`get_heatmap`；写工具 `save_case`、`review_case` 不对聊天接口开放。
+- 窗口校验：单窗口工具覆盖 `query_kpi`、`fault_diagnosis`、`query_spectrum`、`get_topology`、`get_heatmap`、`run_registered_test`、`simulate_plan_candidates`、`analyze_user_impact`；`compare_windows` 走双窗口规则（当前窗口 + 显式/推断基准窗口），真实数据独立冒烟均通过。`retrieve_cases` 仅作历史参考线索，需搭配当前窗口证据。
 - 真实数据冒烟（2026-01-03 09:00:00～10:00:00，AP-01）：频谱 3050 条采样/50 频段；拓扑 1 AP/3 UE/3 连接；热力图 147 个网格；证据版本快照含 `data_version`、各模块口径版本。
 
 ## 6. 仍无法在本地独立验收的部分

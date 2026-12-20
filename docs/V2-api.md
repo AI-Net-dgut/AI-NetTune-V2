@@ -50,7 +50,7 @@
 - `config_version` / `config_revision` / `data_source`：当前仿真配置版本号、修订号与 raw/simulation 状态
 - `algo_version`、`criteria_version`、`stats_version`、`rank_version`、`impact_version`、`spectrum_version`、`topology_version`、`heatmap_version`、`case_schema`、`envelope_schema`：各模块口径版本
 
-`query_spectrum`、`get_topology`、`get_heatmap` 已纳入窗口校验，引用的证据需满足 `effective_window` 与请求窗口一致、无 `range_notice`。
+`query_spectrum`、`get_topology`、`get_heatmap`、`run_registered_test`、`simulate_plan_candidates`、`analyze_user_impact` 与单窗口工具一样纳入窗口校验：引用证据需满足 `effective_window` 与请求窗口一致、在 `data_range` 内且无裁剪/越界提示。`compare_windows` 单独按双窗口校验：当前窗口必须与页面选定窗口一致，基准窗口须为显式参数或“当前窗口之前紧邻等长时段”推断，并与 `query_ref`、`current_window`、`baseline_window` 一致；回答中出现的完整时间区间只能属于这两个窗口。`answer_validation.window.mode` 区分为 `single_window` / `dual_window` / `mixed`。`retrieve_cases` 不带时间窗口，仅作为历史参考线索，不能单独作为当前网络事实证据。
 
 ## 分工
 

@@ -616,10 +616,30 @@ def run_registered_test(
         store = HypothesisStore()
 
     effective_test = str(test_id or "")
+    # 与 P1/P2 工具保持同一窗口口径；轻量单测里的 fake main 没有范围方法时降级为默认范围。
+    range_fn = getattr(_main, "_network_data_range", None)
+    clip_fn = getattr(_main, "_window_against_range", None)
+    if callable(range_fn):
+        data_range = range_fn()
+    else:
+        data_range = {"start": getattr(_main, "TOOL_WINDOW_START", ws),
+                      "end": getattr(_main, "TOOL_WINDOW_END", we)}
+    if callable(clip_fn):
+        eff_start, eff_end, clipped, outside = clip_fn(ws, we, data_range)
+    else:
+        eff_start, eff_end, clipped, outside = ws, we, False, False
+    notices: list[str] = []
+    if outside:
+        notices.append(f"窗口超出网络数据支持范围 {data_range['start']} ~ {data_range['end']}")
+    elif clipped:
+        notices.append(f"窗口已裁剪为 {eff_start} ~ {eff_end}")
     if effective_test == EXTERNAL_TEST_ID:
         rows: list[dict[str, Any]] = []
+        data_status = "not_applicable"
     else:
-        rows = _main.filter_rows(scenario, ws, we, ap_filter, user_filter)
+        rows = [] if outside else _main.filter_rows(
+            scenario, eff_start, eff_end, ap_filter, user_filter)
+        data_status = "ok" if rows else "no_data"
 
     obj = user_filter or ap_filter or "整网"
     window = {"start": ws, "end": we}
@@ -669,4 +689,8 @@ def run_registered_test(
         "hypothesis": hypothesis,
         "query_ref": {"scenario": scenario, "ap_id": ap_filter, "user_id": user_filter,
                       "start_time": ws, "end_time": we},
+        "effective_window": None if outside else {"start": eff_start, "end": eff_end},
+        "data_range": data_range,
+        "data_status": data_status,
+        "range_notice": "；".join(notices),
     }

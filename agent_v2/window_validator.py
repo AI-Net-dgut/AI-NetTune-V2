@@ -1,10 +1,16 @@
-"""单时段 KPI 与故障研判的引用窗口校验。时间按项目本地时钟处理。"""
-from datetime import datetime
+"""单时段工具与 compare_windows 双时段的引用窗口校验。时间按项目本地时钟处理。"""
+from datetime import datetime, timedelta
 import re
 
 _STAMP = r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?"
 _PAIR = re.compile(rf"({_STAMP})\s*(?:到|至|~|～|—|-)\s*({_STAMP})(?![\d:+Z-])")
-_TOOLS = {"query_kpi", "fault_diagnosis", "query_spectrum", "get_topology", "get_heatmap"}
+# 单窗口工具：证据的全部时间信息都对应页面选定的同一个窗口。
+_SINGLE_TOOLS = {
+    "query_kpi", "fault_diagnosis", "query_spectrum", "get_topology", "get_heatmap",
+    "run_registered_test", "simulate_plan_candidates", "analyze_user_impact",
+}
+# compare_windows 同时包含当前窗口与历史基准窗口，单独走双窗口规则。
+_COMPARE_TOOLS = {"compare_windows"}
 
 
 def _stamp(value):
@@ -28,6 +34,106 @@ def _request(text, context):
     if len(windows) > 1:
         raise ValueError("请求包含多个不同窗口，请分开查询或使用专用对比工具")
     return next(iter(windows), None)
+
+
+def _context_window(context):
+    """只取页面上下文给出的当前窗口，不解析问题文本中的多个时间段。"""
+    context = context or {}
+    for a, b in (("win_start", "win_end"), ("window_start", "window_end")):
+        if context.get(a) is not None or context.get(b) is not None:
+            return _window(context.get(a), context.get(b))
+    return None
+
+
+def _compare_request(text, context):
+    """compare_windows 的“当前窗口”：优先取页面上下文/调用参数，其次取问题中的唯一区间。"""
+    current = _context_window(context)
+    if current is not None:
+        return current
+    pairs = {_window(*pair) for pair in _PAIR.findall(text)}
+    return next(iter(pairs)) if len(pairs) == 1 else None
+
+
+def _check_compare(item, expected, row):
+    """校验 compare_windows 的当前窗口 + 历史基准窗口。
+
+    基准窗口可以是显式参数，也可以由后端按“当前窗口之前紧邻的等长时段”推断；
+    两种都被接受，但必须与 query_ref/current_window/baseline_window 一致且完整落在数据范围内。
+    """
+    data = item.get("data") or {}
+    ref = data.get("query_ref") or {}
+    args = item.get("arguments") or {}
+    if not all(isinstance(x, dict) for x in (ref, args, data)):
+        raise ValueError("时间字段结构错误")
+    if data.get("data_status") in ("no_data", "insufficient_data", "error"):
+        raise ValueError("该时段无可用采样或超出支持范围")
+    current = _window(ref.get("start_time") or ref.get("win_start"),
+                      ref.get("end_time") or ref.get("win_end"))
+    baseline = _window(ref.get("baseline_start"), ref.get("baseline_end"))
+    row["mode"] = "dual_window"
+    row["query"] = current
+    row["current_window"] = {"start": current[0], "end": current[1]}
+    row["baseline_window"] = {"start": baseline[0], "end": baseline[1]}
+    for i, key in enumerate(("win_start", "win_end")):
+        if args.get(key) is not None and _stamp(args[key]) != current[i]:
+            raise ValueError("调用参数与 query_ref 不一致")
+    a_bs, a_be = args.get("baseline_start"), args.get("baseline_end")
+    if (a_bs is None) != (a_be is None):
+        raise ValueError("baseline_start 和 baseline_end 必须同时提供或同时省略")
+    if a_bs is not None:
+        if _window(a_bs, a_be) != baseline:
+            raise ValueError("基准窗口参数与 query_ref 不一致")
+    else:
+        cur_start = datetime.fromisoformat(current[0])
+        cur_end = datetime.fromisoformat(current[1])
+        base_start = datetime.fromisoformat(baseline[0])
+        base_end = datetime.fromisoformat(baseline[1])
+        inferred_end = cur_start - timedelta(seconds=1)
+        inferred_start = inferred_end - (cur_end - cur_start)
+        if base_start != inferred_start or base_end != inferred_end:
+            raise ValueError("推断基准窗口不是当前窗口之前紧邻的等长时段")
+    if expected and current != expected:
+        raise ValueError("当前查询窗口与用户请求不一致")
+    blocks = (
+        ("当前窗口请求", data.get("current_window"), current),
+        ("基准窗口请求", data.get("baseline_window"), baseline),
+    )
+    for label, block, query in blocks:
+        if block is not None:
+            if not isinstance(block, dict):
+                raise ValueError("窗口结构格式错误")
+            requested = block.get("requested")
+            if requested is not None:
+                if not isinstance(requested, dict) or _window(
+                    requested.get("start"), requested.get("end")
+                ) != query:
+                    raise ValueError(f"{label}与 query_ref 不一致")
+            effective = block.get("effective")
+            if effective is not None:
+                if not isinstance(effective, dict) or _window(
+                    effective.get("start"), effective.get("end")
+                ) != query:
+                    raise ValueError(f"{label}的实际分析时段与请求不一致")
+    eff_top = data.get("effective_window")
+    if eff_top is not None:
+        if not isinstance(eff_top, dict) or _window(
+            eff_top.get("start"), eff_top.get("end")
+        ) != current:
+            raise ValueError("实际分析时段与查询不一致")
+    bounds = data.get("data_range")
+    if bounds is not None:
+        if not isinstance(bounds, dict):
+            raise ValueError("支持范围格式错误")
+        lo, hi = _window(bounds.get("start"), bounds.get("end"))
+        if not (lo <= current[0] and current[1] <= hi):
+            raise ValueError("当前窗口超出数据支持范围")
+        if not (lo <= baseline[0] and baseline[1] <= hi):
+            raise ValueError("基准窗口超出数据支持范围")
+    # 基准窗口“未显式提供、按前一等长时段推断”的说明属于正常口径，不当作 range_notice 违规；
+    # 裁剪/越界/缺采样已由 effective_window、data_status 与 data_range 拦截。
+    row["coverage"] = "effective_window" if eff_top is not None else (
+        "bounds" if bounds is not None else "query_ref_only")
+    return current, baseline
 
 
 def _check(item, expected, row):
@@ -84,37 +190,65 @@ def validate_window(check, answer, evidence, user_request, context):
         return check
     ids = set(check.get("valid_evidence") or []) & set(check.get("cited_evidence") or [])
     items = [e for e in evidence if e.get("evidence_id") in ids
-             and e.get("tool_name") in _TOOLS and e.get("status") == "success"]
-    rows, problems, windows = [], [], set()
+             and e.get("status") == "success"
+             and (e.get("tool_name") in _SINGLE_TOOLS or e.get("tool_name") in _COMPARE_TOOLS)]
+    rows, problems, windows, allowed = [], [], set(), set()
+    single_windows = set()
+    single_items = [e for e in items if e.get("tool_name") in _SINGLE_TOOLS]
+    compare_items = [e for e in items if e.get("tool_name") in _COMPARE_TOOLS]
     expected = None
     try:
-        if items:
+        if single_items:
             expected = _request(user_request, context or {})
+    except ValueError as exc:
+        problems.append(str(exc))
+    compare_expected = None
+    try:
+        if compare_items:
+            compare_expected = _compare_request(user_request, context or {})
     except ValueError as exc:
         problems.append(str(exc))
     for item in items:
         row = {"id": item["evidence_id"], "tool": item["tool_name"]}
         rows.append(row)
         try:
-            query = _check(item, expected, row)
-            if query:
-                windows.add(query)
-            row["status"] = "matched" if query else "not_checked"
+            if item["tool_name"] in _COMPARE_TOOLS:
+                current, baseline = _check_compare(item, compare_expected, row)
+                windows.update((current, baseline))
+                allowed.update((current, baseline))
+                row["status"] = "matched"
+            else:
+                query = _check(item, expected, row)
+                if query:
+                    single_windows.add(query)
+                    windows.add(query)
+                    allowed.add(query)
+                row["status"] = "matched" if query else "not_checked"
         except (ValueError, TypeError, AttributeError) as exc:
             row["status"] = "failed"
             problems.append(f"{row['id']} {exc}")
-    if len(windows) > 1:
+    if not problems and len(single_windows) > 1:
         problems.append("同一结论引用了不同时段的证据")
+    if not problems and compare_items and single_windows:
+        outside = single_windows - windows
+        if outside:
+            problems.append("同一结论引用了对比窗口之外的证据")
     if len(items) > 1 and any(r["status"] == "not_checked" for r in rows):
         problems.append("多条证据中存在无法核对的时间窗口")
-    if windows:
+    if allowed:
         for pair in _PAIR.findall(answer):
             try:
-                if _window(*pair) not in windows:
+                if _window(*pair) not in allowed:
                     problems.append("回答中的完整时间区间与引用窗口不符")
             except ValueError as exc:
                 problems.append(str(exc))
-    report = {"status": "failed" if problems else ("passed" if windows else "not_checked"),
-              "requested": expected, "checks": rows, "violations": problems}
+    if compare_items and not single_items:
+        mode = "dual_window"
+    elif compare_items:
+        mode = "mixed"
+    else:
+        mode = "single_window"
+    report = {"status": "failed" if problems else ("passed" if allowed else "not_checked"),
+              "mode": mode, "requested": expected, "checks": rows, "violations": problems}
     return {**check, "window": report, "ok": check["ok"] and not problems,
             "violations": [*check.get("violations", []), *problems]}
