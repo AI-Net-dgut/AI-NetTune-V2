@@ -17,10 +17,7 @@ export default function ReferenceWindowControls({ state, act, scope, disabled, i
   const earliest = state.startMs;
   const blocked = disabled || state.locked || !state.ready;
   const clipped = state.customStartMs === null && cutoff - state.referenceMinutes * 60_000 < state.startMs;
-  // 用户要求：参考范围条只保留设置与区间，不再显示“窗口不足 3 小时”“先固定当前时刻”等说明文字。
-  // 起止同一天时右端只显示时刻，避免把“参考数据”整行挤成两行（右栏卡片只有 320~430px）。
-  const sameDay = scope.start.slice(0, 10) === scope.end.slice(0, 10);
-  const rangeEnd = sameDay ? scope.end.slice(11) : scope.end;
+  // 用户要求：采样范围已在问题重述中展示，参考范围条只保留设置控件，不再重复“参考数据”整行。
   function apply() {
     if (blocked || state.viewMode === "live") return;
     try {
@@ -40,7 +37,6 @@ export default function ReferenceWindowControls({ state, act, scope, disabled, i
         {PRESETS.map(minutes => <option key={minutes} value={minutes}>近{minutes}分钟{minutes === 60 ? "（默认）" : ""}</option>)}
         <option value="custom" disabled={state.viewMode === "live"}>自定义开始时间</option>
       </select>
-      <span className="ain-reference-actual">参考数据：{scope.start} — {rangeEnd}</span>
       {clipped && <span className="ain-reference-hint">已按数据起点截断</span>}
     </div>
     {customOpen && state.viewMode !== "live" && <form className="ain-reference-row ain-reference-custom" onSubmit={event => { event.preventDefault(); apply(); }}>

@@ -1,0 +1,504 @@
+/* 问题研判详情：先给结论，再给可核查的关键指标；长文本退到第二层。 */
+.ain-ai-v3 .ain-verdict {
+  position: relative;
+  min-width: 0;
+  margin: 4px 0 14px;
+  padding: 14px 16px 15px;
+  border: 1px solid var(--ain-border);
+  border-left: 4px solid var(--ain-link);
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--ain-surface-2), var(--ain-surface) 72%);
+}
+.ain-ai-v3 .ain-verdict.is-danger { border-left-color: var(--ain-error); }
+.ain-ai-v3 .ain-verdict.is-warning { border-left-color: var(--ain-warning); }
+.ain-ai-v3 .ain-verdict.is-normal { border-left-color: var(--ain-success); }
+.ain-ai-v3 .ain-verdict-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.ain-ai-v3 .ain-verdict-kicker-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  min-width: 0;
+}
+.ain-ai-v3 .ain-verdict-kicker {
+  color: var(--ain-link);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: .12em;
+}
+.ain-ai-v3 .ain-verdict-source {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ain-info-bg);
+  color: var(--ain-text-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.ain-ai-v3 .ain-verdict-state {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--ain-border);
+  border-radius: 999px;
+  background: var(--ain-surface);
+  color: var(--ain-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.ain-ai-v3 .ain-verdict-state[data-verdict-tone="danger"] {
+  border-color: var(--ain-error-border);
+  background: var(--ain-error-bg);
+  color: var(--ain-error);
+}
+.ain-ai-v3 .ain-verdict-state[data-verdict-tone="warning"] {
+  border-color: var(--ain-warning-border);
+  background: var(--ain-warning-bg);
+  color: var(--ain-warning);
+}
+.ain-ai-v3 .ain-verdict-state[data-verdict-tone="normal"] {
+  border-color: var(--ain-success-border);
+  background: var(--ain-success-bg);
+  color: var(--ain-success);
+}
+.ain-ai-v3 .ain-verdict-state[data-verdict-tone="info"] {
+  border-color: var(--ain-info-border);
+  background: var(--ain-info-bg);
+  color: var(--ain-link);
+}
+.ain-ai-v3 .ain-verdict-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin: 9px 0 4px;
+  color: var(--ain-text-strong);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: .01em;
+}
+.ain-ai-v3 .ain-verdict-target { color: var(--ain-text-strong); }
+.ain-ai-v3 .ain-verdict-separator {
+  color: var(--ain-text-faint);
+  font-size: .72em;
+  font-weight: 400;
+}
+.ain-ai-v3 .ain-verdict.is-danger .ain-verdict-type { color: var(--ain-error); }
+.ain-ai-v3 .ain-verdict.is-warning .ain-verdict-type { color: var(--ain-warning); }
+.ain-ai-v3 .ain-verdict.is-normal .ain-verdict-type { color: var(--ain-success); }
+.ain-ai-v3 .ain-verdict.is-info .ain-verdict-type { color: var(--ain-link); }
+.ain-ai-v3 .ain-verdict-summary {
+  margin: 0;
+  color: var(--ain-text);
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.ain-ai-v3 .ain-key-facts {
+  margin-top: 13px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ain-border);
+}
+.ain-ai-v3 .ain-key-facts-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ain-ai-v3 .ain-key-facts-heading h4 {
+  margin: 0;
+  color: var(--ain-text-strong);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.ain-ai-v3 .ain-key-facts-heading > span {
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+}
+.ain-ai-v3 .ain-key-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ain-ai-v3 .ain-key-fact {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--ain-border);
+  border-radius: 8px;
+  background: var(--ain-surface);
+}
+.ain-ai-v3 .ain-key-fact[data-fact-tone="danger"] {
+  border-color: var(--ain-error-border);
+  background: var(--ain-error-bg);
+}
+.ain-ai-v3 .ain-key-fact[data-fact-tone="warning"] {
+  border-color: var(--ain-warning-border);
+  background: var(--ain-warning-bg);
+}
+.ain-ai-v3 .ain-key-fact-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ain-ai-v3 .ain-key-fact-object {
+  flex-shrink: 0;
+  color: var(--ain-text);
+  font-weight: 600;
+}
+.ain-ai-v3 .ain-key-fact-value {
+  margin-top: 2px;
+  color: var(--ain-text-strong);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ain-ai-v3 .ain-key-fact-value small {
+  margin-left: 3px;
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.ain-ai-v3 .ain-key-fact-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+  color: var(--ain-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ain-ai-v3 .ain-key-fact-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ain-ai-v3 .ain-key-fact-status {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid var(--ain-border);
+  border-radius: 4px;
+  background: var(--ain-surface);
+  color: var(--ain-text);
+  font-size: 10.5px;
+  line-height: 1.7;
+}
+.ain-ai-v3 .ain-key-fact[data-fact-tone="danger"] .ain-key-fact-status {
+  border-color: var(--ain-error-border);
+  color: var(--ain-error);
+}
+.ain-ai-v3 .ain-key-fact[data-fact-tone="warning"] .ain-key-fact-status {
+  border-color: var(--ain-warning-border);
+  color: var(--ain-warning);
+}
+.ain-ai-v3 .ain-verdict-links {
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--ain-border);
+}
+.ain-ai-v3 .ain-verdict-links-label {
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+}
+
+/* 原因与处理建议分开展示，避免和结论、依据挤在同一段小字里。 */
+.ain-ai-v3 .ain-diagnosis-sections {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+.ain-ai-v3 .ain-diagnosis-section {
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--ain-border);
+  border-left: 3px solid var(--ain-border-strong);
+  border-radius: 9px;
+  background: var(--ain-surface);
+}
+.ain-ai-v3 .ain-diagnosis-section.is-reason { border-left-color: var(--ain-warning); }
+.ain-ai-v3 .ain-diagnosis-section.is-action { border-left-color: var(--ain-action); }
+.ain-ai-v3 .ain-diagnosis-section > h4 {
+  margin: 0 0 5px;
+  color: var(--ain-text-strong);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.ain-ai-v3 .ain-diagnosis-section .ain-reply-text p {
+  margin: 0;
+  color: var(--ain-text);
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+/* 补充证据：候选原因用卡片并列，其余低优先级数据收进一个“更多数据”。 */
+.ain-ai-v3 .ain-proof {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 4px;
+}
+.ain-ai-v3 .ain-proof-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.ain-ai-v3 .ain-proof-heading > span {
+  color: var(--ain-text-strong);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ain-ai-v3 .ain-proof-heading small {
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+}
+.ain-ai-v3 .ain-proof-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.ain-ai-v3 .ain-proof-card {
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--ain-border);
+  border-radius: 8px;
+  background: var(--ain-surface);
+}
+.ain-ai-v3 .ain-proof-card-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.ain-ai-v3 .ain-proof-rank {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--ain-info-bg);
+  color: var(--ain-link);
+  font-size: 11px;
+  line-height: 1;
+}
+.ain-ai-v3 .ain-proof-card-title {
+  display: flex;
+  flex: 1 1 190px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.ain-ai-v3 .ain-proof-object {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ain-surface-3);
+  color: var(--ain-text);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.ain-ai-v3 .ain-proof-card-title strong {
+  min-width: 0;
+  color: var(--ain-text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ain-ai-v3 .ain-proof-card .ain-ai-text-button {
+  flex-shrink: 0;
+  font-size: 11.5px;
+}
+.ain-ai-v3 .ain-proof-points {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 0 28px;
+}
+.ain-ai-v3 .ain-proof-points > div {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 6px;
+}
+.ain-ai-v3 .ain-proof-points dt {
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.ain-ai-v3 .ain-proof-points dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ain-text);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ain-ai-v3 .ain-proof-more-note {
+  margin: 0;
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.ain-ai-v3 .ain-proof-more {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.ain-ai-v3 .ain-proof-more > summary {
+  color: var(--ain-link);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ain-ai-v3 .ain-proof-more[open] > summary { margin-bottom: 7px; }
+.ain-ai-v3 .ain-proof-more section + section { margin-top: 10px; }
+.ain-ai-v3 .ain-proof-more h5 {
+  margin: 0 0 4px;
+  color: var(--ain-text-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ain-ai-v3 .ain-proof-more ul {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--ain-text);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.ain-ai-v3 .ain-proof-table {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.ain-ai-v3 .ain-proof-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.ain-ai-v3 .ain-proof-table th,
+.ain-ai-v3 .ain-proof-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--ain-border);
+  text-align: left;
+}
+.ain-ai-v3 .ain-proof-table [data-affected="true"] { background: var(--ain-warning-bg); }
+
+/* 工作台详情页有足够的宽度，把关键答案和指标放大一档。 */
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict {
+  margin: 2px 0 6px;
+  padding: 7px 9px 8px;
+  border-radius: 9px;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-ai-diagnosis-column > .ain-ai-column-heading > span {
+  /* 工作台结论卡已有状态徽标，卡片上方不再重复一枚悬浮状态。 */
+  display: none;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-kicker {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-source { font-size: 10px; line-height: 1.4; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-state {
+  padding: 2px 7px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-heading {
+  gap: 2px 6px;
+  margin-top: 2px;
+  margin-bottom: 0;
+  font-size: 16px;
+  line-height: 1.25;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-summary {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-facts { margin-top: 5px; padding-top: 4px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-facts-heading { margin-bottom: 2px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-facts-heading h4 { font-size: 13px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-facts-heading > span { font-size: 10.5px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-facts-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-fact { padding: 5px 7px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-fact-label { font-size: 10.5px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-fact-value { font-size: 16px; line-height: 1.2; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-fact-value small { margin-left: 2px; font-size: 9.5px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-fact-foot { font-size: 10px; line-height: 1.4; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-fact-status { font-size: 10px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-links {
+  margin-top: 4px;
+  padding-top: 4px;
+  gap: 2px 8px;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-links-label { font-size: 10px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-links .ain-ai-text-button { font-size: 10.5px; line-height: 1.5; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-diagnosis-section {
+  padding: 14px 16px;
+  border-radius: 10px;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-diagnosis-section > h4 {
+  color: var(--ain-link);
+  font-size: 15px;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3 .ain-ai-evidence > .ain-ai-subheading > h4 {
+  color: var(--ain-link);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3 .ain-ai-evidence .ain-ai-chart-controls label,
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3 .ain-ai-evidence .ain-ai-chart-controls select {
+  font-size: 12.5px;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-diagnosis-section .ain-reply-text p {
+  font-size: 13px;
+  line-height: 1.75;
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-proof-heading > span { font-size: 13.5px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-proof-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+}
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-proof-card-title strong { font-size: 13.5px; }
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-proof-points dd { font-size: 12.5px; }
+
+/* 工作台证据图：热力图、连接关系图与趋势图保持同一画布高度。 */
+.ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3 .ain-ai-evidence-map .ain-spatial-svg {
+  width: 100%;
+  height: 190px;
+  min-height: 0;
+  max-height: 190px;
+  aspect-ratio: auto;
+}
+
+@media (max-width: 680px) {
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-key-facts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel .ain-verdict-heading { font-size: 16px; }
+}

@@ -16,7 +16,7 @@
 .ain-app.ain-shell .ain-ai-v3 .ain-compact-evidence table { font-size: 11px; }
 .ain-app.ain-shell .ain-ai-v3 .ain-compact-evidence th, .ain-app.ain-shell .ain-ai-v3 .ain-compact-evidence td { padding: 5px 6px; font-size: 11px; }
 .ain-ai-v3 .ain-compact-evidence [data-affected="true"] { background: #fff7eb; }
-.ain-workspace-context .ain-workspace-events { font-size: 11px; color: #6e859e; margin-top: 6px; line-height: 1.7; }
+.ain-workspace-context .ain-workspace-events { font-size: 10.5px; color: #6e859e; margin-top: 4px; line-height: 1.6; }
 .ain-workspace-events > summary { cursor: pointer; color: #54799e; }
 .ain-workspace-events > ul { margin: 4px 0 0; padding-left: 18px; }
 .ain-workspace-events li { overflow-wrap: anywhere; }

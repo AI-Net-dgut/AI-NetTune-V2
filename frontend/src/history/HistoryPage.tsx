@@ -1,114 +1,357 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { listRecords, deleteRecords, downloadRecords, retryRecords, historyProblem, MAX_HISTORY_QUESTIONS } from './store';
+import { listRecords, deleteRecords, downloadRecords, retryRecords, historyProblem, kindLabels, MAX_HISTORY_QUESTIONS } from './store';
 import type { HistoryRecord } from './store';
 import { object, text, questionEntries, recordContent, searchable } from './historyModel';
-import type { QuestionEntry, EffectView, EvaluationView } from './historyModel';
+import type { QuestionEntry, EffectView, EvaluationView, PlanView } from './historyModel';
 import HistoryErrorBoundary from './HistoryErrorBoundary';
+import DiagnosisAnswer from '../chat/DiagnosisAnswer';
+import { ReplyText } from '../chat/AnalysisNarrative';
+import type { ChatResult, MetricKey, QueryScope } from '../types/backend';
+import { PlanOriginNote, PlanSection } from '../components/management/PlanDetail';
+import { deltaUnit, judgeMetric } from '../components/management/planDetailModel';
+import { goalLabels } from '../services/userExperience';
+import { displayMetric } from '../services/metrics';
 import './HistoryPage.css';
 
 function savedTime(value: unknown) {
   const raw = text(value), date = new Date(raw);
   return Number.isNaN(date.getTime()) ? '时间未记录' : date.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 }
-function Parameters({ values }: { values: { label: string; value: string }[] }) {
-  return values.length ? <dl className="history-parameters">{values.map((v, i) => <div key={i}><dt>{v.label}</dt><dd>{v.value}</dd></div>)}</dl> : null;
-}
-function Effect({ effect }: { effect: EffectView }) {
-  return <div className="history-effect">
-    {effect.error ? <p className="history-error" role="alert">{effect.error}</p> : <>{effect.summary && <p>{effect.summary}</p>}
-      {effect.metrics.length ? <div className="history-table-wrap"><table><thead><tr><th>指标</th><th>原配置</th><th>仿真预计</th></tr></thead>
-        <tbody>{effect.metrics.map((m, i) => <tr key={i}><th>{m.label}</th><td>{m.before} {m.unit}</td><td>{m.after} {m.unit}</td></tr>)}</tbody></table></div>
-        : <p className="history-muted">尚未返回可对比的效果指标。</p>}</>}
-    {(effect.method || effect.assumptions.length > 0 || effect.limitations.length > 0) && <dl className="history-evaluation-notes">
-      {effect.method && <div><dt>评估方法</dt><dd>{effect.method}</dd></div>}
-      {effect.assumptions.length > 0 && <div><dt>假设</dt><dd>{effect.assumptions.join('；')}</dd></div>}
-      {effect.limitations.length > 0 && <div><dt>限制</dt><dd>{effect.limitations.join('；')}</dd></div>}
-    </dl>}
-  </div>;
-}
 const evaluationLabels: Record<EvaluationView['state'], string> = {
   completed: '已评估', failed: '评估失败', draft: '未评估', unavailable: '暂无可比指标', pending: '评估未完成', cancelled: '评估已中断',
 };
-function Evaluation({ version, number, latest }: { version: EvaluationView; number: number; latest: boolean }) {
-  return <details className={`history-version history-version-${version.state}`} open={latest} data-record-ids={version.recordIds.join(' ')}>
-    <summary title={`记录 ID：${version.recordIds.join('；')}`}>
-      <span className="history-version-name">版本 {number} · {version.source === 'suggested' ? '建议参数' : '参数评估'}</span>
-      <span className="history-version-state">{latest ? '最新 · ' : ''}{evaluationLabels[version.state]}</span>
-      <time>{savedTime(version.time)}</time>
-    </summary>
-    <div className="history-version-body">
-      {version.parameters.length ? <Parameters values={version.parameters}/> : <p className="history-muted">未记录参数。</p>}
-      {version.effect ? <Effect effect={version.effect}/> : <p className="history-muted">{
-        version.state === 'pending' ? '本次评估尚未保存结果，请保留此版本参数后重新评估。'
-          : version.state === 'cancelled' ? '本次评估已中断，未保存效果。'
-            : '这组参数尚未保存对应的仿真效果。'
-      }</p>}
-    </div>
-  </details>;
+const versionSource = (version: EvaluationView) => version.source === 'suggested' ? '建议参数' : '参数评估';
+
+function defaultEvaluation(plan: PlanView | null | undefined): EvaluationView | null {
+  if (!plan?.evaluations.length) return null;
+  for (let index = plan.evaluations.length - 1; index >= 0; index -= 1) {
+    const version = plan.evaluations[index];
+    if (version.state === 'completed' && version.effect && !version.effect.error) return version;
+  }
+  return plan.evaluations[plan.evaluations.length - 1];
 }
-export function RecordDetails({ entry }: { entry: QuestionEntry }) {
-  const { record } = entry, content = recordContent(entry), scope = object(record.scope);
-  return <>
-    <div className="history-question-heading"><span>{
-      // 三类新归档（预测预览/空间态势/回测）不能都标"网络分析"，
-      // 否则记录详情页说的内容与记录类型对不上（独立审计 P3）。
-      record.kind === 'forecast-analysis' ? '预测问题'
-        : record.kind === 'forecast' ? '预测预览'
-          : record.kind === 'spatial' ? '空间态势序列'
-            : record.kind === 'backtest' ? '历史回测'
-              : '网络分析'
-    }</span><h2>{text(record.question) || '未记录问题'}</h2>
-      <p>提问时间：{savedTime(record.createdAt)}</p>
-      <p>分析数据：{text(scope.start) || '未记录'} — {text(scope.end) || text(record.analysisTime) || '未记录'}（北京时间）</p>
-      {Object.keys(content.future).length > 0 && <p>预测关注：{text(content.future.start)} — {text(content.future.end)}（北京时间）</p>}
+function scopeText(scope: QueryScope) {
+  return `${scope.scenario} · ${scope.start} — ${scope.end}（北京时间）`;
+}
+function sameScope(a: QueryScope, b: QueryScope) {
+  return a.scenario === b.scenario && a.start === b.start && a.end === b.end;
+}
+function metricText(value: number | null, fallback: string) {
+  return value === null ? fallback : displayMetric(value);
+}
+function versionOption(version: EvaluationView, index: number, latest: boolean) {
+  return `版本 ${index + 1} · ${versionSource(version)} · ${evaluationLabels[version.state]}${latest ? ' · 最新' : ''} · ${savedTime(version.time)}`;
+}
+
+function MetricTable({ effect }: { effect: EffectView }) {
+  if (!effect.metrics.length) return <p className="ain-plan-empty-inline">本次未返回可对比的指标。</p>;
+  return <div className="ain-plan-table-wrap">
+    <table className="ain-plan-table">
+      <caption className="ain-plan-sr-only">保存的效果指标对比</caption>
+      <thead><tr><th scope="col">指标</th><th scope="col">原配置</th><th scope="col">方案预计</th><th scope="col">变化</th><th scope="col">判定</th></tr></thead>
+      <tbody>
+        {effect.metrics.map((metric, index) => {
+          const judgement = judgeMetric(metric.key, metric.beforeValue, metric.afterValue);
+          return <tr key={`${metric.objectId}-${metric.key}-${index}`}>
+            <th scope="row"><span>{metric.metricLabel}</span>{metric.objectId && <small>{metric.objectId}</small>}</th>
+            <td>{metricText(metric.beforeValue, metric.before)}{metric.before !== '—' && <small>{metric.unit}</small>}</td>
+            <td className="is-plan-value">{metricText(metric.afterValue, metric.after)}{metric.after !== '—' && <small>{metric.unit}</small>}</td>
+            <td>{judgement.delta === null ? '—' : `${judgement.delta > 0 ? '+' : ''}${displayMetric(judgement.delta)} ${deltaUnit(metric.key)}`}</td>
+            <td data-metric-tone={judgement.tone}>{judgement.label}</td>
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function conclusionState(version: EvaluationView | null, effect: EffectView | null) {
+  if (!version) return '该方案没有保存评估版本。';
+  if (effect?.error) return '本次评估未成功，暂无结论。';
+  if (version.state === 'failed') return '本次评估未成功，暂无结论。';
+  if (version.state === 'pending') return '本次评估尚未完成。';
+  if (version.state === 'cancelled') return '本次评估已中断。';
+  if (version.state === 'draft') return '该版本尚未评估。';
+  if (version.state === 'unavailable') return '该版本没有可对比的指标。';
+  return effect ? '本次未返回可对比的指标。' : '该版本未保存效果。';
+}
+
+function HistoryConclusion({ plan, version, basisCount, onShowBasis }: {
+  plan: PlanView; version: EvaluationView | null; basisCount: number; onShowBasis: () => void;
+}) {
+  const effect = version?.effect && !version.effect.error ? version.effect : null;
+  const usable = Boolean(effect && effect.metrics.length > 0);
+  if (!effect || !usable) {
+    return <div className="ain-plan-conclusion">
+      <p className="ain-plan-empty-inline">{conclusionState(version, version?.effect ?? null)}</p>
+      {basisCount > 0 && <button type="button" className="ain-plan-link" onClick={onShowBasis}>查看 {basisCount} 项限制与代价</button>}
+    </div>;
+  }
+
+  const goal = effect.goal;
+  const goalTone = goal?.status === 'estimated_met' ? 'success' : goal?.status === 'estimated_unmet' ? 'warning' : 'neutral';
+  let better = 0, worse = 0, flat = 0;
+  for (const metric of effect.metrics) {
+    const judgement = judgeMetric(metric.key, metric.beforeValue, metric.afterValue);
+    if (judgement.tone === 'better') better += 1;
+    else if (judgement.tone === 'worse') worse += 1;
+    else if (judgement.tone === 'flat') flat += 1;
+  }
+  const parts: string[] = [];
+  if (better) parts.push(`${better} 项改善`);
+  if (worse) parts.push(`${worse} 项变差`);
+  if (!better && !worse && flat) parts.push('各项指标基本不变');
+  else if (flat) parts.push(`${flat} 项基本不变`);
+  const sentence = better || worse
+    ? `采用后 ${parts.join('、')}。`
+    : flat ? '采用后各项指标基本不变。' : '本次未返回可判定的指标变化。';
+
+  const goalOrder = new Map<MetricKey, number>(plan.goals.map((key, index) => [key, index]));
+  const ordered = effect.metrics.map((metric, index) => ({ metric, index })).sort((a, b) => {
+    const aGoal = goalOrder.get(a.metric.key), bGoal = goalOrder.get(b.metric.key);
+    if (aGoal !== undefined || bGoal !== undefined) return (aGoal ?? 1000) - (bGoal ?? 1000) || a.index - b.index;
+    const aTone = judgeMetric(a.metric.key, a.metric.beforeValue, a.metric.afterValue).tone;
+    const bTone = judgeMetric(b.metric.key, b.metric.beforeValue, b.metric.afterValue).tone;
+    const aChanged = aTone === 'better' || aTone === 'worse';
+    const bChanged = bTone === 'better' || bTone === 'worse';
+    return aChanged === bChanged ? a.index - b.index : aChanged ? -1 : 1;
+  });
+  const keyMetrics = ordered.slice(0, 3).map(item => item.metric);
+
+  return <div className="ain-plan-conclusion">
+    <div className="ain-plan-verdict">
+      {goal && <span className="ain-plan-goal-badge" data-goal-tone={goalTone}>{goalLabels[goal.status]}</span>}
+      {version && <span className="ain-plan-result-tag">{versionSource(version)}</span>}
     </div>
-    <section className="history-section"><h3>分析与研判</h3>
-      {content.error && <p className="history-error" role="alert">{record.status === 'cancelled' ? '本次分析已中断：' : '本次分析未成功：'}{content.error}</p>}
-      {content.reply ? <div className="history-answer">{content.reply}</div>
-        : <p className="history-muted">{record.status === 'pending' ? '本条尚未保存分析结果；页面关闭或请求中断时也可能停留在此状态。' : content.malformed ? '这条旧记录缺少可读内容，请重新分析。' : '尚未保存分析文字。'}</p>}
-    </section>
-    <section className="history-section"><h3>解决方案与预计效果</h3>
-      {!content.plans.length && <p className="history-answer">{content.suggestion || '本次未生成处理方案或仿真效果。'}</p>}
-      {content.plans.map(plan => <article className="history-plan" key={plan.id}>
-        <h4>{plan.name}</h4>
-        <details className="history-recommendation">
-          <summary><strong>建议方案</strong><span className="history-plan-source">系统建议 · 模板</span></summary>
-          {plan.description && <p className="history-plan-desc">{plan.description}</p>}
-          <dl className="history-plan-guidance">
-            {([{ title: '人工操作', values: plan.tasks }, { title: '适用条件', values: plan.conditions }, { title: '影响与取舍', values: plan.tradeoffs }]).map(group => group.values.length > 0 && <div key={group.title}><dt>{group.title}</dt><dd>{group.values.join('；')}</dd></div>)}
-          </dl>
-          {!plan.description && !plan.tasks.length && !plan.conditions.length && !plan.tradeoffs.length && <p className="history-muted">未记录方案说明；建议参数见下方版本记录。</p>}
-        </details>
-        <section className="history-evaluations" aria-label={`${plan.name}的评估版本记录`}>
-          <h5>评估版本记录<span>{plan.evaluations.length} 个版本 · 按时间顺序</span></h5>
-          {plan.evaluations.map((version, i) => <Evaluation key={`${entry.record.id}:${plan.id}:${version.id}:${i}`} version={version} number={i + 1} latest={i === plan.evaluations.length - 1}/>)}
-        </section>
-      </article>)}
-      {content.plans.some(p => p.evaluations.some(v => v.effect)) && <p className="history-muted">以上为仿真预计效果，不代表真实网络配置或实际验证结果。</p>}
-    </section>
+    <p className="ain-plan-verdict-text">{sentence}</p>
+    {keyMetrics.length > 0 && <div className="ain-plan-kpis">
+      {keyMetrics.map(metric => {
+        const judgement = judgeMetric(metric.key, metric.beforeValue, metric.afterValue);
+        const isGoalMetric = Boolean(goal && metric.key === 'throughputMbps');
+        const foot = isGoalMetric && goal && goal.target !== null
+          ? `目标 ${displayMetric(goal.target)} ${metric.unit}${goal.gap && goal.gap > 0 ? ` · 距目标 ${displayMetric(goal.gap)}` : ''}`
+          : judgement.tone === 'better' || judgement.tone === 'worse' || judgement.tone === 'flat'
+            ? judgement.tone === 'flat' ? judgement.label : `${judgement.label} ${judgement.delta !== null && judgement.delta > 0 ? '+' : ''}${displayMetric(judgement.delta ?? 0)} ${deltaUnit(metric.key)}`
+            : judgement.label;
+        return <div key={`${metric.objectId}-${metric.key}`} className="ain-plan-kpi">
+          <span className="ain-plan-kpi-label"><small>{metric.objectId}</small>{metric.metricLabel}</span>
+          <strong className="ain-plan-kpi-value">
+            <span>{metricText(metric.beforeValue, metric.before)}</span>
+            <span className="ain-plan-kpi-arrow" aria-label="变为">→</span>
+            <span>{metricText(metric.afterValue, metric.after)}</span>
+            <small>{metric.unit}</small>
+          </strong>
+          <span className="ain-plan-kpi-foot" data-metric-tone={judgement.tone}>{foot}</span>
+        </div>;
+      })}
+    </div>}
+    {basisCount > 0 && <button type="button" className="ain-plan-link" onClick={onShowBasis}>查看 {basisCount} 项限制与代价</button>}
+  </div>;
+}
+
+function HistoryParameters({ version, plan }: { version: EvaluationView | null; plan: PlanView }) {
+  if (!version?.parameters.length) return <p className="ain-plan-note">{version ? '该版本未记录配置参数。' : '该方案没有评估版本，未记录配置参数。'}</p>;
+  return <div className="ain-plan-table-wrap">
+    <table className="ain-plan-table">
+      <caption className="ain-plan-sr-only">{plan.name}的参数快照</caption>
+      <thead><tr><th scope="col">参数</th><th scope="col">当前</th><th scope="col">方案</th><th scope="col">变化</th></tr></thead>
+      <tbody>
+        {version.parameters.map((parameter, index) => {
+          const comparable = parameter.current !== '—' && parameter.value !== '—';
+          const changed = comparable ? parameter.current !== parameter.value : null;
+          return <tr key={`${parameter.label}-${index}`}>
+            <th scope="row"><span>{parameter.name}</span>{parameter.objectId && <small>{parameter.objectId}</small>}</th>
+            <td>{parameter.current}</td>
+            <td className="is-plan-value">{parameter.value}</td>
+            <td data-changed={changed === null ? undefined : changed}>{changed === null ? '—' : changed ? '调整' : '不变'}</td>
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function HistoryBasis({ effect, plan, recordScope }: { effect: EffectView | null; plan: PlanView; recordScope: QueryScope | null }) {
+  const rows: { label: string; content: ReactNode }[] = [];
+  const list = (values: string[]) => <ul>{values.map((value, index) => <li key={`${index}-${value}`}>{value}</li>)}</ul>;
+  if (effect?.scope && (!recordScope || !sameScope(effect.scope, recordScope))) {
+    rows.push({ label: "评估窗口", content: scopeText(effect.scope) });
+  }
+  if (effect?.subject) {
+    const subject = effect.subject;
+    const owner = subject.type === 'user' ? `用户 ${subject.id}${subject.primaryAp ? `（执行 AP ${subject.primaryAp}）` : ''}` : subject.id;
+    if (subject.note) rows.push({ label: "对象与图表范围", content: `${owner}：${subject.note}` });
+  }
+  if (effect?.method) rows.push({ label: "评估方法", content: effect.method });
+  if (effect?.assumptions.length) rows.push({ label: "假设", content: list(effect.assumptions) });
+  if (effect?.limitations.length) rows.push({ label: "限制", content: list(effect.limitations) });
+  if (plan.conditions.length) rows.push({ label: "适用条件", content: list(plan.conditions) });
+  if (plan.tradeoffs.length) rows.push({ label: "影响与代价", content: list(plan.tradeoffs) });
+  return <>
+    {rows.length > 0
+      ? <dl className="ain-plan-basis-list">{rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.content}</dd></div>)}</dl>
+      : <p className="ain-plan-empty-inline">暂无额外依据与限制。</p>}
+    {effect?.summary && <PlanOriginNote>{effect.summary}</PlanOriginNote>}
   </>;
 }
+
+export function RecordDetails({ entry }: { entry: QuestionEntry }) {
+  const { record } = entry, content = recordContent(entry), scope = object(record.scope), planBlock = content.plans.length > 0 || Boolean(content.suggestion);
+  const recordScope = text(scope.scenario) && text(scope.start) && text(scope.end)
+    ? { scenario: text(scope.scenario), start: text(scope.start), end: text(scope.end) } : null;
+  const [planId, setPlanId] = useState(() => content.plans[0]?.id ?? '');
+  const [versionId, setVersionId] = useState(() => defaultEvaluation(content.plans[0])?.id ?? '');
+  const [basisOpen, setBasisOpen] = useState(false);
+  const basisRef = useRef<HTMLElement>(null);
+  const selectedPlan = content.plans.find(plan => plan.id === planId) ?? content.plans[0] ?? null;
+  const selectedVersion = selectedPlan
+    ? selectedPlan.evaluations.find(version => version.id === versionId) ?? defaultEvaluation(selectedPlan) : null;
+  const effect = selectedVersion?.effect ?? null;
+  const basisCount = (effect?.limitations.length ?? 0) + (selectedPlan?.tradeoffs.length ?? 0);
+  const diagnosisFallback = content.reply
+    ? <ReplyText text={content.reply} />
+    : <p className="history-muted">{record.status === 'pending' ? '本条尚未保存分析结果；页面关闭或请求中断时也可能停留在此状态。'
+      : content.malformed ? '这条旧记录缺少可读内容，请重新分析。' : '尚未保存分析文字。'}</p>;
+  const analysisBlock = content.diagnosis
+    ? <HistoryErrorBoundary fallback={diagnosisFallback}>
+      <DiagnosisAnswer result={{ reply: content.reply, diagnosis: content.diagnosis } as ChatResult} showScope={false} />
+    </HistoryErrorBoundary>
+    : diagnosisFallback;
+  const statusLabel = record.status === 'pending' ? '分析中' : record.status === 'failed' ? '未完成'
+    : record.status === 'cancelled' ? '已中断' : '';
+  const scopeSummary = [text(scope.scenario), text(scope.start) && text(scope.end) ? `${text(scope.start)} — ${text(scope.end)}（北京时间）` : text(scope.start) || '时间未记录']
+    .filter(Boolean).join(' · ');
+  const future = content.future as Record<string, unknown>;
+  const selectPlan = (plan: PlanView) => {
+    setPlanId(plan.id);
+    setVersionId(defaultEvaluation(plan)?.id ?? '');
+    setBasisOpen(false);
+  };
+  const selectVersion = (id: string) => {
+    setVersionId(id);
+    setBasisOpen(false);
+  };
+  const openBasis = () => {
+    setBasisOpen(true);
+    requestAnimationFrame(() => basisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+  };
+
+  return <>
+    <header className="history-question-heading">
+      <div className="history-question-tags">
+        <span className="history-kind">{kindLabels[record.kind] ?? '分析记录'}</span>
+        {statusLabel && <span className="history-status-chip">{statusLabel}</span>}
+      </div>
+      <h2>{text(record.question) || '未记录问题'}</h2>
+      <dl className="history-record-meta">
+        <div><dt>提问时间</dt><dd>{savedTime(record.createdAt)}</dd></div>
+        <div><dt>分析范围</dt><dd>{scopeSummary || '未记录'}</dd></div>
+        {Object.keys(future).length > 0 && <div><dt>预测关注</dt><dd>{text(future.start)} — {text(future.end)}（北京时间）</dd></div>}
+      </dl>
+    </header>
+    <section className="history-block" aria-labelledby="history-analysis-title">
+      <header className="history-block-head"><h3 id="history-analysis-title">问题研判</h3></header>
+      <div className="history-diagnosis ain-ai-v3">
+        {content.error && <p className="history-error" role="alert">{record.status === 'cancelled' ? '本次分析已中断：' : '本次分析未成功：'}{content.error}</p>}
+        {analysisBlock}
+      </div>
+    </section>
+    {planBlock && <section className="history-block" aria-labelledby="history-plan-title">
+      <header className="history-block-head">
+        <h3 id="history-plan-title">方案效果</h3>
+        <span>{content.plans.length ? `${content.plans.length} 个方案` : '未生成方案'}</span>
+      </header>
+      {!content.plans.length
+        ? <p className="history-plan-empty">{content.suggestion || '本次未生成处理方案或仿真效果。'}</p>
+        : <>
+          {selectedPlan && <div className="history-plan-controls">
+            {content.plans.length > 1
+              ? <div className="ain-plan-switch-block">
+                <div className="ain-plan-switch-label"><span>切换方案</span><span>{content.plans.length} 个方案</span></div>
+                <div className="ain-plan-switch" role="group" aria-label="选择方案">
+                  {content.plans.map(plan => <button key={plan.id} type="button" className="ain-plan-switch-button"
+                    aria-pressed={selectedPlan.id === plan.id} onClick={() => selectPlan(plan)}><strong>{plan.name}</strong></button>)}
+                </div>
+              </div>
+              : <div className="history-plan-single"><strong>{selectedPlan.name}</strong><span>系统模板</span></div>}
+            {selectedVersion && <div className="history-version-row">
+              {selectedPlan.evaluations.length > 1
+                ? <label className="history-version-select">评估版本
+                  <select value={selectedVersion.id} onChange={event => selectVersion(event.target.value)}>
+                    {selectedPlan.evaluations.map((version, index) => <option key={version.id} value={version.id} title={`记录 ID：${version.recordIds.join('；')}`}>
+                      {versionOption(version, index, index === selectedPlan.evaluations.length - 1)}
+                    </option>)}
+                  </select>
+                </label>
+                : <span className="history-version-note" title={`记录 ID：${selectedVersion.recordIds.join('；')}`}>
+                  {versionOption(selectedVersion, 0, true)}
+                </span>}
+            </div>}
+          </div>}
+          {selectedPlan && <div className="ain-plan-sections">
+            <PlanSection id="history-plan-conclusion" index="01" title="方案结论" className="is-conclusion">
+              <HistoryConclusion plan={selectedPlan} version={selectedVersion} basisCount={basisCount} onShowBasis={openBasis} />
+            </PlanSection>
+            <PlanSection id="history-plan-parameters" index="02" title="参数变更"
+              aside={selectedVersion?.parameters.length ? <span>{selectedVersion.parameters.length} 项参数</span> : undefined}>
+              <p className="ain-plan-action-summary">{selectedPlan.description || '未记录方案说明。'}</p>
+              <p className="ain-plan-forecast-note">系统模板参数，非实测配置。</p>
+              <HistoryParameters version={selectedVersion} plan={selectedPlan} />
+              {selectedPlan.tasks.length > 0 && <div className="ain-plan-tasks">
+                <strong>需要人工处理</strong>
+                <p>下列内容无法通过参数编辑完成：</p>
+                <ul>{selectedPlan.tasks.map((task, index) => <li key={index}>{task}</li>)}</ul>
+              </div>}
+            </PlanSection>
+            <PlanSection id="history-plan-effects" index="03" title="效果对比"
+              aside={effect && !effect.error && effect.metrics.length > 0 ? <span>{effect.metrics.length} 项指标</span> : undefined}>
+              {effect?.error
+                ? <div className="ain-plan-state" data-plan-tone="error" role="alert"><strong>本次评估未成功</strong><p>{effect.error}</p></div>
+                : effect && effect.metrics.length > 0
+                  ? <MetricTable effect={effect} />
+                  : <div className="ain-plan-state" role="status"><strong>暂无可比效果</strong><p>{conclusionState(selectedVersion, effect)}</p></div>}
+            </PlanSection>
+            <PlanSection id="history-plan-basis" index="04" title="依据与限制" className="is-basis" sectionRef={basisRef}
+              aside={<>
+                <span>{basisCount > 0 ? `${basisCount} 项限制/代价` : '方法、假设与条件'}</span>
+                <button type="button" className="ain-plan-toggle" aria-expanded={basisOpen} aria-controls="history-plan-basis-body"
+                  onClick={() => setBasisOpen(open => !open)}>{basisOpen ? '收起' : '展开'}</button>
+              </>}>
+              <div id="history-plan-basis-body" hidden={!basisOpen}>
+                <HistoryBasis effect={effect} plan={selectedPlan} recordScope={recordScope} />
+              </div>
+            </PlanSection>
+          </div>}
+          {content.plans.some(plan => plan.evaluations.some(version => version.effect)) &&
+            <p className="history-sim-note">以上为保存时的历史窗口仿真估算，不代表真实网络配置或实测结果。</p>}
+        </>}
+    </section>}
+  </>;
+}
+
 const historyExampleTitle = 'AP-02 弱覆盖复盘';
 
 function HistoryExample() {
   return <article className="history-example" aria-labelledby="history-example-title">
     <header className="history-question-heading">
-      <span>示例案例 · 未计入记录</span>
+      <div className="history-question-tags"><span className="history-kind">示例案例 · 未计入记录</span></div>
       <h2 id="history-example-title" tabIndex={-1}>{historyExampleTitle}</h2>
       <p>示例提问：分析 AP-02 为什么出现弱覆盖，并比较候选方案的预计效果。</p>
     </header>
-    <section className="history-section">
-      <h3>分析与研判</h3>
-      <p className="history-answer">结合 RSRP 趋势、覆盖热力图和受影响终端，核查弱覆盖发生的时段与范围。</p>
+    <section className="history-block">
+      <header className="history-block-head"><h3>问题研判</h3></header>
+      <div className="history-example-card"><strong>研判结论</strong><p>结合 RSRP 趋势、覆盖热力图和受影响终端，核查弱覆盖发生的时段与范围。</p></div>
     </section>
-    <section className="history-section">
-      <h3>解决方案与预计效果</h3>
-      <p className="history-answer">对比候选方案在同一历史数据窗口下的预计效果。实际研判和评估结果以工作台返回内容为准。</p>
+    <section className="history-block">
+      <header className="history-block-head"><h3>方案效果</h3></header>
+      <div className="history-example-card"><strong>方案结论</strong><p>对比候选方案在同一历史数据窗口下的预计效果。实际研判和评估结果以工作台返回内容为准。</p></div>
     </section>
     <Link className="ain-button" to="/workbench">前往工作台提问 →</Link>
   </article>;
 }
+
 function HistoryContent() {
   const [items, setItems] = useState<HistoryRecord[]>([]);
   const [selected, setSelected] = useState(''), [q, setQ] = useState(''), [notice, setNotice] = useState('');
@@ -151,7 +394,7 @@ function HistoryContent() {
     finally { setDeleting(false); }
   };
   return <main className="history-page">
-    <header className="history-heading"><div><h1>分析记录</h1><p>按提问保存研判、方案与预计效果。</p></div><Link className="ain-button" to="/workbench">返回工作台</Link></header>
+    <header className="history-heading"><div><h1>分析记录</h1><p>复盘每次研判结论、方案参数与预计效果。</p></div><Link className="ain-button" to="/workbench">返回工作台</Link></header>
     <div className="history-toolbar"><input aria-label="搜索问题或时间" placeholder="搜索问题或时间" value={q} onChange={e => setQ(e.target.value)}/><span>{q.trim() ? `匹配 ${shown.length} 个 · ` : ''}已保存 {entries.length} / {MAX_HISTORY_QUESTIONS} 个问题</span><button type="button" disabled={loading || deleting} onClick={() => { setManaging(prev => !prev); setChecked(new Set()); }}>{managing ? '完成管理' : '批量管理'}</button></div>
     {managing && <div className="history-batch-actions" aria-label="批量管理记录">
       <label><input type="checkbox" aria-label="全选当前搜索结果" checked={allShownChecked} disabled={!shown.length || deleting} onChange={e => toggleShown(e.target.checked)}/>全选当前结果</label>

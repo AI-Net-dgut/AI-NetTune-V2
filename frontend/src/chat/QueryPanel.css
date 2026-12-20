@@ -169,7 +169,6 @@
 .ain-ai-v3 .ain-diagnosis-prose p, .ain-ai-v3 .ain-reply-text p { font-size: 12px; line-height: 1.7; margin: 0; }
 .ain-ai-v3 .ain-ai-analysis-caption { margin: 4px 0 2px; }
 .ain-ai-v3 .ain-ai-evidence { margin-top: 8px; padding-top: 8px; }
-.ain-ai-v3 .ain-evidence-purpose { margin: 0 0 5px; color: #6a819a; font-size: 11px; line-height: 1.6; }
 .ain-ai-v3 .ain-answer-evidence-links { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 4px; }
 .ain-app.ain-shell .ain-workbench .ain-ai-v3 .ain-ai-chart-actions .ain-button { font-size: 11px; padding: 4px 7px; }
 .ain-ai-v3 .ain-ai-chart-controls { gap: 5px 8px; margin-bottom: 6px; }
