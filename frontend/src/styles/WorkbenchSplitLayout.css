@@ -46,26 +46,30 @@
   min-height: 0;
   margin: 0;
   padding: 10px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  /* 桌面端右侧助手不提供内部滚动；内容已压缩在面板内，窄屏下随页面滚动。 */
+  overflow: hidden;
   box-sizing: border-box;
-  /* 用户要求：内容在卡片里均匀分布，不要出现底部空白区。
-     卡片高度跟随右栏固定高度，剩余空间等分到各内容块之间，最后一块贴底。 */
+  /* 用户要求：不要在多块内容之间留下大段空白。
+     面板按固定间距从上往下紧凑排布，内容超出时在卡片内滚动。 */
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 8px;
 }
-/* 内容超长时不要把各块压缩（否则输入框会被挤扁），交给卡片自身滚动。 */
-.ain-app.ain-shell .ain-workbench > .ain-ai-side > .ain-ai-panel.ain-ai-v3 > * { flex: 0 0 auto; }
+/* 内容超长时不要把各块压缩（否则输入框会被挤扁），交给卡片自身滚动。
+   去掉直接子块的外边距后，统一由 flex gap 提供固定间距。 */
+.ain-app.ain-shell .ain-workbench > .ain-ai-side > .ain-ai-panel.ain-ai-v3 > * {
+  flex: 0 0 auto;
+  margin-block: 0;
+}
 
 /* 右栏完整保留回答与方案，通过栏内滚动查看，不再按长答案拉高整页。 */
 .ain-app.ain-shell .ain-workbench .ain-ai-workspace { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; padding-top: 8px; }
 .ain-app.ain-shell .ain-workbench .ain-ai-panel .ain-management-integrated { border: 0 !important; border-radius: 0 !important; padding: 0 !important; background: transparent !important; }
-.ain-app.ain-shell .ain-workbench .ain-query-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.ain-app.ain-shell .ain-workbench .ain-query-example { min-width: 0; padding: 6px 7px; }
-.ain-app.ain-shell .ain-workbench .ain-query-example span { font-size: 11px; line-height: 1.5; }
+.ain-app.ain-shell .ain-workbench .ain-query-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ain-app.ain-shell .ain-workbench .ain-query-example { min-width: 0; padding: 7px 8px; }
+.ain-app.ain-shell .ain-workbench .ain-query-example strong { font-size: 13.5px; }
+.ain-app.ain-shell .ain-workbench .ain-query-example span { font-size: 12px; line-height: 1.55; }
 .ain-app.ain-shell .ain-workbench .ain-diagnosis-prose > div + div { margin-top: 6px; }
 .ain-app.ain-shell .ain-workbench .ain-ai-result-scope { margin: 4px 0; }
 .ain-app.ain-shell .ain-workbench .ain-ai-panel .ain-reference-actual { flex-basis: 100%; overflow-wrap: anywhere; font-size: 10px; }

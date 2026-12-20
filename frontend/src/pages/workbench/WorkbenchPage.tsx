@@ -36,6 +36,7 @@ import { WorkspacePresentationContext } from './WorkspacePresentationContext';
 import type { AnalysisContext } from './WorkspacePresentation';
 import type { WorkspaceTab } from './WorkspacePresentationContext';
 import './WorkbenchTabs.css';
+import WorkspaceStageFooter from './WorkspaceStageFooter';
 
 interface ReplaySource {
   status: "loading" | "ready" | "error";
@@ -407,7 +408,40 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     anomalyScope: contextResult?.diagnosis?.anomalyScope,
   };
 
-  return <WorkspacePresentationContext.Provider value={{ diagnosisHost, plansHost, canViewPlans, showPlans: () => selectTab('plans') }}>
+  const analysisStatus: 'pending' | 'error' | undefined = (transferred ? forecastPending : visibleQuery.pending)
+    ? 'pending'
+    : visibleQuery.error && !visibleQuery.diagnosisResult && !visibleQuery.result && !transferred
+      ? 'error'
+      : undefined;
+  const stageGuidance = activeTab === 'data'
+    ? loading || (source.status === 'ready' && !windowLoaded && !windowError)
+      ? '正在读取数据，完成后即可提问。'
+      : source.error || windowError
+        ? '当前窗口数据读取失败，可先重试或调整查看时间后再提问。'
+        : !data?.metrics.length
+          ? '当前窗口暂无可用采样，可先调整查看时间，再在 AI 网络助手中提问。'
+          : hasAnalysis
+            ? '本次研判已生成，可切到“问题研判”核对结论与证据，或继续提问。'
+            : '选择对象观察指标后，在 AI 网络助手中提问开始研判。'
+    : activeTab === 'diagnosis'
+      ? forecastPending || visibleQuery.pending
+        ? '研判完成后，可继续查看方案与效果。'
+        : visibleQuery.error
+          ? visibleQuery.contextRequest && visibleQuery.diagnosisResult
+            ? '辅助查询失败，原研判与方案仍可查看。'
+            : '本次研判未完成，可重试；也可先打开方案效果页查看说明。'
+          : !hasAnalysis
+            ? '尚未开始研判，提问后这里会显示结论与证据；也可先打开方案效果页查看说明。'
+            : '核对研判与证据后，继续选择方案并比较预计效果。'
+      : forecastPending || visibleQuery.pending
+        ? '方案将在研判完成后显示。'
+        : visibleQuery.error && !canViewPlans
+          ? '本次研判未完成，可返回问题研判重试，或查看数据展示。'
+          : !hasAnalysis
+            ? '尚未完成研判，可先提问，或返回问题研判/数据展示查看。'
+            : '核对候选方案与仿真预计效果；修改参数或切换方案后需重新评估。';
+
+  return <WorkspacePresentationContext.Provider value={{ diagnosisHost, plansHost }}>
   <main className="ain-workbench ain-tabbed-workbench">
     <div className="ain-workbench-title"><div><h1>网络分析与管理</h1>
       <p>主时钟支持暂停与继续，固定查看时刻研判原因与处理方案。</p></div>
@@ -429,9 +463,6 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
             onClick={() => selectTab(tab.id)}>{tab.label}</button>)}
         {hasAnalysis && <span>{analysisContext.kind === 'forecast' ? '预测分析' : analysisContext.kind === 'mixed' ? '现存 + 预测' : '现存分析'}</span>}
       </div>
-      {(activeTab === 'data' || hasAnalysis) && <div className="ain-workspace-mobile-actions">
-        <button type="button" className="ain-button" onClick={focusQuestion}>前往 AI 提问 ↓</button>
-      </div>}
       <div className="ain-workspace-body">
     <section hidden={activeTab !== 'data'} role="tabpanel" aria-labelledby="ain-tab-data" id="ain-panel-data" className="ain-data-module ain-feature-module">
       <header className="ain-feature-heading ain-data-heading"><div className="ain-module-title">
@@ -440,8 +471,6 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         <span className="ain-feature-context">{clock.viewMode === "history" ? "历史回顾" : clock.viewMode === "analysis" ? "固定分析" : "跟随当前"}</span>
         <HistoryControls state={clock} act={act} loading={loading} config={config} />
       </header>
-      {clock.viewMode === "history" && <ReferenceWindowControls key={`history-${contextKey}`} idPrefix="ain-history-reference"
-        state={clock} act={act} scope={scope} disabled={loading || Boolean(source.error)} />}
       {/* 预置案例：事件来自后端 /api/data/events（data/fault_events.csv），非手写时间戳 */}
       <CaseEventButtons key={`cases-${clock.viewMode}`} state={clock} act={act} scope={scope}
         disabled={loading || Boolean(source.error)}
@@ -461,6 +490,8 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
             <p>设备数为截至查看时刻的已知设备；主图默认窗口主连接与平均位置，采样信号使用最近有效帧，可切换最新帧实际连接。时间均为北京时间。</p>
           </details>
         </div>
+        {hasAnalysis && <button type="button" className="ain-data-analysis-link" title={analysisContext.question || '查看本次研判'}
+          onClick={() => selectTab('diagnosis')}>本次研判：{analysisContext.question || '查看结论与证据'} →</button>}
         {source.notice && <p className="ain-filter-note">{source.notice}</p>}
       </section>
       {loading && <p className="ain-load-state" role="status">正在读取历史数据，完成后自动开始回放…</p>}
@@ -480,7 +511,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       </>}
     </section>
         <section id="ain-panel-diagnosis" className="ain-workspace-panel ain-ai-v3" role="tabpanel" aria-labelledby="ain-tab-diagnosis" hidden={activeTab !== 'diagnosis'}>
-          {hasAnalysis ? <AnalysisContextBanner context={analysisContext} section="问题研判" /> : <div className="ain-workspace-empty">
+          {hasAnalysis ? <AnalysisContextBanner context={analysisContext} section="问题研判" status={analysisStatus} /> : <div className="ain-workspace-empty">
             <h2>从一个网络问题开始</h2>
             <p>在 AI 网络助手中选择示例或输入问题。发送后，这里会展示研判结论、判断依据和相关图表。</p>
             <button type="button" className="ain-button ain-primary" onClick={focusQuestion}>去提问</button>
@@ -488,16 +519,16 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
           <div ref={setDiagnosisHost} hidden={!hasAnalysis} />
         </section>
         <section id="ain-panel-plans" className="ain-workspace-panel ain-ai-v3" role="tabpanel" aria-labelledby="ain-tab-plans" hidden={activeTab !== 'plans'}>
-          {hasAnalysis ? <AnalysisContextBanner context={analysisContext} section="方案效果" /> : <div className="ain-workspace-empty">
+          {hasAnalysis ? <AnalysisContextBanner context={analysisContext} section="方案效果" status={analysisStatus} /> : <div className="ain-workspace-empty">
             <h2>完成研判后比较方案</h2>
             <p>提出需要处理的网络问题后，可在此查看候选方案，并对比参数调整前后的仿真指标。</p>
             <button type="button" className="ain-button ain-primary" onClick={focusQuestion}>去提问</button>
           </div>}
           {transferred && forecastPending && <p className="ain-load-state" role="status">正在研判所选风险，方案将在结果返回后展示。</p>}
           <div ref={setPlansHost} hidden={!hasAnalysis} />
-          <nav className="ain-workspace-next"><button type="button" className="ain-button" onClick={() => selectTab('diagnosis')}>← 返回问题研判</button><button type="button" className="ain-button" onClick={() => selectTab('data')}>查看数据展示</button></nav>
         </section>
       </div>
+      <WorkspaceStageFooter tab={activeTab} guidance={stageGuidance} onSelectTab={selectTab} onAsk={focusQuestion} />
     </section>
     <QueryPanel prefillQuestion={caseQuestion} analysisNotice={analysisNotice.key === contextKey ? analysisNotice.text : ""} referenceControls={<ReferenceWindowControls key={contextKey} state={clock} act={act} scope={scope} disabled={loading || Boolean(source.error)} />} query={visibleQuery} scenario={config.scenario} window={scope}
       onOpenForecast={() => forecast.open()} forecastDisabled={source.status !== "ready" || clock.locked}

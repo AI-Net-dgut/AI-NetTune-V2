@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { fetchForecastPlans, simulatePlan } from "../services/backend";
 import { record } from "../history/store";
 import type { SimulationResult, TreatmentPlan } from "../types/plan";
@@ -259,7 +258,6 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
           {selected.tasks.length > 0 && <p>人工检查：{selected.tasks.join("；")}</p>}
           {selected.conditions.length > 0 && <p>适用条件：{selected.conditions.join("；")}</p>}
           {selected.tradeoffs.length > 0 && <p>权衡：{selected.tradeoffs.join("；")}</p>}
-          <Link to="/#simulation-guide">查看方案与评估说明</Link>
         </details>}
       </>}
       {!state.payload.plans.length && state.payload.disclaimer && <details className="ain-forecast-details">

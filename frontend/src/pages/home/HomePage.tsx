@@ -1,7 +1,5 @@
-import { useEffect } from "react";
 import type { CSSProperties } from "react";
-import { Link, useLocation } from "react-router-dom";
-import { REPLAY_CONFIG } from "../../replay/config";
+import { Link } from "react-router-dom";
 import HomeScene from "./HomeScene";
 import { SCENE_META } from "./scene";
 import type { SceneKey } from "./scene";
@@ -18,30 +16,21 @@ const capabilities = [
     kind: "observe",
     title: "观察与研判",
     description: "查看空间分布与趋势，固定时刻提问并核查证据。",
-    tags: ["历史回放", "固定时刻", "证据核查"],
-    // 锚点保留：工作台/预测弹窗/方案效果的跨页链接仍指向这里（说明入口已按用户要求从首页移除）。
-    anchor: "replay-guide",
   },
   {
     kind: "forecast",
     title: "预测与预警",
     description: "查看未来频谱风险与区域态势，理解趋势变化。",
-    tags: ["频谱风险", "区域态势", "未来时段"],
-    anchor: "forecast-guide",
   },
   {
     kind: "plan",
     title: "方案与评估",
     description: "比较候选方案，调整参数并重新评估预计效果。",
-    tags: ["候选方案", "参数调整", "效果对比"],
-    anchor: "simulation-guide",
   },
   {
     kind: "record",
     title: "分析记录",
     description: "按问题回看研判、证据与评估，支持搜索导出。",
-    tags: ["问题归档", "评估时间线", "导出备份"],
-    anchor: "record-guide",
   },
 ] as const;
 
@@ -67,19 +56,7 @@ function FeatureIcon({ kind }: { kind: typeof capabilities[number]["kind"] }) {
 const delay = (ms: number) => ({ "--d": `${ms}ms` } as CSSProperties);
 
 export default function HomePage() {
-  const { hash, key } = useLocation();
   useReveal();
-
-  useEffect(() => {
-    if (!hash) return;
-    const frame = requestAnimationFrame(() => {
-      // 卡片本身就是锚点（id 在 <article> 上），滚到卡片并聚焦即可。
-      const target = document.getElementById(hash.slice(1));
-      target?.scrollIntoView({ block: "start" });
-      target?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [hash, key]);
 
   return <main className="ain-home">
     <section className="hp-hero" aria-labelledby="home-title">
@@ -90,18 +67,10 @@ export default function HomePage() {
 
       <div className="hp-wrap hp-hero-inner">
         <div className="hp-hero-copy">
-          <p className="hp-eyebrow" data-reveal style={delay(120)}>
-            <span className="hp-eyebrow-dot" aria-hidden="true" />无线网络诊断与仿真 · 意图驱动
-          </p>
-
           <h1 id="home-title" data-reveal style={delay(200)}>
             看见网络变化，<br />
             <span className="hp-grad">让每个判断有据可循。</span>
           </h1>
-
-          <p className="hp-lead" data-reveal style={delay(300)}>
-            在工作台依次查看数据、研判问题、比较方案；右侧 AI 助手负责提问，分析记录保留每次结果。
-          </p>
 
           <div className="hp-hero-actions" data-reveal style={delay(390)}>
             <Link className="hp-btn" to="/workbench">
@@ -109,14 +78,6 @@ export default function HomePage() {
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
             </Link>
           </div>
-
-          <p className="hp-hero-meta" data-reveal style={delay(470)}>
-            <span>当前案例 · {REPLAY_CONFIG.scenario} · 七天历史回放</span>
-            <span className="hp-meta-split" aria-hidden="true" />
-            <span>{REPLAY_CONFIG.start.slice(0, 10)} — {REPLAY_CONFIG.end.slice(5, 10)}</span>
-            <span className="hp-meta-split" aria-hidden="true" />
-            <span>默认 {REPLAY_CONFIG.initialSpeed ?? 1}× 倍速</span>
-          </p>
         </div>
       </div>
 
@@ -126,22 +87,18 @@ export default function HomePage() {
       </div>
     </section>
 
-    <section className="hp-caps" id="home-capabilities" tabIndex={-1} aria-labelledby="home-capabilities-title">
+    <section className="hp-caps" id="home-capabilities" tabIndex={-1} aria-label="核心能力">
       <div className="hp-wrap">
-        <div className="hp-caps-head">
-          <h2 id="home-capabilities-title" data-reveal>从网络变化，到方案比较</h2>
-          <p data-reveal style={delay(80)}>四项能力，串起一次完整分析</p>
-        </div>
-
         <div className="hp-caps-grid">
-          {capabilities.map((item, index) => <article className="hp-cap" key={item.kind} id={item.anchor} tabIndex={-1} data-reveal style={delay(index * 90)}>
-            <span className="hp-cap-num">{String(index + 1).padStart(2, "0")}</span>
+          {capabilities.map((item, index) => <article className="hp-cap" key={item.kind} data-reveal style={delay(index * 90)}>
             <span className="hp-cap-icon"><FeatureIcon kind={item.kind} /></span>
             <h3>{item.title}</h3>
             <p className="hp-cap-desc">{item.description}</p>
-            <div className="hp-cap-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div>
           </article>)}
         </div>
+        <p className="hp-boundary" data-reveal style={delay(360)}>
+          演示边界：历史 CSV 回放；仿真配置只影响生效后的 RSRP/PRB；频谱预警仍基于原始频谱。
+        </p>
       </div>
     </section>
   </main>;
