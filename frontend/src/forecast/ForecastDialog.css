@@ -21,6 +21,13 @@
 .ain-forecast-context > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; }
 .ain-forecast-context strong { color: #294b75; font-size: 12px; }
 .ain-forecast-context > div > span { color: #7b8da5; }
+.ain-forecast-time-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; color: #355574; }
+.ain-forecast-time-summary strong { color: #294b75; font-size: 11px; font-weight: 600; }
+.ain-forecast-time-summary i { font-style: normal; color: #9bb0c7; }
+.ain-forecast-time-summary em { font-style: normal; color: #7b8da5; font-size: 10.5px; white-space: nowrap; }
+.ain-forecast-horizon-select { min-width: 92px; max-width: 100%; padding: 2px 5px; border: 1px solid #cbd9e9; border-radius: 5px; color: #24496d; background: #fff; font: inherit; font-size: 11px; }
+.ain-forecast-context-mode { white-space: nowrap; font-size: 10px; }
+.ain-forecast-dialog .ain-forecast-context-hint { margin-top: 4px; color: #8395ab; font-size: 10px; line-height: 1.6; }
 .ain-forecast-demo { padding: 6px 9px; margin-bottom: 8px !important; font-size: 11px; line-height: 1.6; border: 1px solid #cbdff8; background: #f0f7ff; color: #3e71a7; border-radius: 6px; }
 .ain-forecast-risk-tabs { display: flex; flex-wrap: wrap; gap: 5px; max-height: 76px; overflow: auto; margin-bottom: 7px; }
 .ain-forecast-risk-tabs button { padding: 4px 8px; font-size: 11px; }
@@ -108,9 +115,6 @@
   .ain-spectrum-curve select { width: 100%; }
 }
 
-.ain-forecast-horizon { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: #355574; font-size: 12px; }
-.ain-forecast-horizon select { min-width: 160px; padding: 5px 8px; border: 1px solid #cbd9e9; border-radius: 6px; color: #24496d; background: #fff; }
-
 /* 研判、方案、参数和效果使用同一套紧凑层级，完整说明按需展开。 */
 .ain-forecast-review { min-width: 0; }
 .ain-forecast-review > header { align-items: flex-start; }
@@ -126,14 +130,6 @@
 .ain-forecast-details p { margin: 5px 0; }
 .ain-forecast-details > summary:focus-visible { outline: 2px solid #4389ec; outline-offset: 2px; }
 .ain-forecast-explanation { border-bottom: 1px solid #e5edf7; padding-bottom: 5px; }
-.ain-forecast-time-rows { display: grid; gap: 2px; margin: 4px 0; }
-.ain-forecast-time-rows > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 9px; }
-.ain-forecast-time-rows dt { color: #8093aa; }
-.ain-forecast-time-rows dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.ain-forecast-context .ain-forecast-range-row { justify-content: flex-start; align-items: center; gap: 5px 12px; margin-top: 5px; }
-.ain-forecast-range-row .ain-forecast-horizon { margin: 0; }
-.ain-forecast-range-row .ain-forecast-horizon select { min-width: 105px; max-width: 100%; font: inherit; }
-.ain-forecast-range-row > span { font-size: 10px; }
 .ain-forecast-plans { margin-top: 10px; padding-top: 9px; border-top: 1px solid #d8e5f4; min-width: 0; }
 .ain-forecast-plans > header { display: flex; align-items: baseline; justify-content: space-between; gap: 5px 8px; margin-bottom: 6px; }
 .ain-forecast-plans > header span { color: #6a85a0; font-size: 11px; }
@@ -169,8 +165,8 @@
 @media (max-width: 680px) {
   .ain-forecast-dialog-heading { align-items: flex-start; gap: 7px; flex-wrap: wrap; }
   .ain-forecast-dialog-actions { margin-left: auto; }
-  .ain-forecast-context .ain-forecast-context-heading { display: block; }
-  .ain-forecast-context-heading > span { display: block; }
+  .ain-forecast-time-summary { gap: 2px 5px; }
+  .ain-forecast-context-mode { width: 100%; }
   .ain-forecast-summary > div { align-items: flex-start; }
   .ain-forecast-summary h3 { overflow-wrap: anywhere; }
 }

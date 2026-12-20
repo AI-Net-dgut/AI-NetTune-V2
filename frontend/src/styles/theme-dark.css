@@ -300,6 +300,15 @@
   :root[data-theme="dark"] .ain-workbench .ain-observation-map-options { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-workbench .ain-observation-map-notice { color: var(--ain-text); background: var(--ain-warning-bg); }
   :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-spatial-footer { color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-layer-primary { background: transparent; }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-layer-primary button { color: var(--ain-link); background: transparent; border-color: transparent; border-bottom-color: transparent; box-shadow: none; }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-layer-primary button[aria-pressed='true'] { color: var(--ain-text-strong); background: transparent; border-color: transparent; border-bottom-color: var(--ain-accent); box-shadow: none; }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-layer-secondary { background: var(--ain-info-bg); }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-map-summary,
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-variance-legend,
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-map-clear { color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-map-summary strong { color: var(--ain-text-strong); }
+  :root[data-theme="dark"] .ain-workbench .ain-observation-map .ain-variance-scale { border-color: var(--ain-border); }
   :root[data-theme="dark"] .ain-workbench .ain-observation-panel { border: 1px solid var(--ain-border); background: var(--ain-surface); }
   /* 卡片标题与「网络空间主图」统一：同一字号/字重，并改用 --ain-text-strong。
      浅色下这三处是 14~15px 的深色字，深色下若只靠继承会沿用 VisualCompact 的 --ain-ink。 */
@@ -338,6 +347,9 @@
   :root[data-theme="dark"] .ain-replay-clock small { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-replay-status { color: var(--ain-link); background: var(--ain-info-bg); }
   :root[data-theme="dark"] .ain-replay-status[data-playing='true'] { color: var(--ain-text-strong); background: var(--ain-success-bg); }
+  :root[data-theme="dark"] .ain-app.ain-shell .ain-workbench .ain-replay-controls .ain-forecast-entry { border-color: var(--ain-border-strong); background: var(--ain-info-bg); color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-app.ain-shell .ain-workbench .ain-replay-controls .ain-forecast-entry:hover:not(:disabled) { border-color: var(--ain-border-strong); background: var(--ain-surface-2); color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-app.ain-shell .ain-workbench .ain-replay-controls .ain-forecast-entry-count { background: var(--ain-warning-bg); color: var(--ain-text); }
   :root[data-theme="dark"] .ain-replay-actions label { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-replay-actions select { border: 1px solid var(--ain-border); color: var(--ain-text-strong); background: var(--ain-surface); }
   :root[data-theme="dark"] .ain-replay-progress span { color: var(--ain-link); }
@@ -649,6 +661,7 @@
   :root[data-theme="dark"] .ain-forecast-dialog-actions button { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-context { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-context strong { color: var(--ain-text-strong); }
+  :root[data-theme="dark"] .ain-forecast-dialog .ain-forecast-context-hint { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-context > div > span { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-demo { border: 1px solid var(--ain-border); background: var(--ain-info-bg); color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-risk-tabs button[aria-pressed="true"] { border-color: var(--ain-warning-border); background: var(--ain-warning-bg); color: var(--ain-text-strong); }
@@ -694,15 +707,16 @@
   :root[data-theme="dark"] .ain-spectrum-frame-caption { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-spectrum-frame-caption[data-kind="history"] { color: var(--ain-text); }
   :root[data-theme="dark"] .ain-spectrum-curve .ain-chart-slot { background: var(--ain-surface); }
-  :root[data-theme="dark"] .ain-forecast-horizon { color: var(--ain-text-strong); }
-  :root[data-theme="dark"] .ain-forecast-horizon select { border: 1px solid var(--ain-border); color: var(--ain-text-strong); background: var(--ain-surface); }
+  :root[data-theme="dark"] .ain-forecast-horizon-select { border: 1px solid var(--ain-border); color: var(--ain-text-strong); background: var(--ain-surface); }
+  :root[data-theme="dark"] .ain-forecast-time-summary { color: var(--ain-link); }
+  :root[data-theme="dark"] .ain-forecast-time-summary i,
+  :root[data-theme="dark"] .ain-forecast-time-summary em { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-review .ain-forecast-brief-note,
 :root[data-theme="dark"] .ain-forecast-plans .ain-forecast-brief-note { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-details { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-details > summary { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-details > summary:focus-visible { outline: 2px solid var(--ain-focus); }
   :root[data-theme="dark"] .ain-forecast-explanation { border-bottom: 1px solid var(--ain-border); }
-  :root[data-theme="dark"] .ain-forecast-time-rows dt { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-plans { border-top: 1px solid var(--ain-border); }
   :root[data-theme="dark"] .ain-forecast-plans > header span { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-forecast-plans h4 { color: var(--ain-text-strong); }
@@ -728,7 +742,6 @@
   :root[data-theme="dark"] .ain-spatial-grid { border: 1px solid var(--ain-border); background: var(--ain-surface); color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-spatial-grid > header h4 { color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-spatial-grid > header span { color: var(--ain-link); }
-  :root[data-theme="dark"] .ain-spatial-cover { color: var(--ain-text); }
   :root[data-theme="dark"] .ain-spatial-dim { border: 1px solid var(--ain-border); background: var(--ain-info-bg); color: var(--ain-link) !important; }
   :root[data-theme="dark"] .ain-spatial-metric { color: var(--ain-text); }
   :root[data-theme="dark"] .ain-spatial-metric select { border: 1px solid var(--ain-border); background: var(--ain-surface); color: var(--ain-text-strong); }

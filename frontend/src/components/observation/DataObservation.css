@@ -144,3 +144,26 @@
   .ain-workbench .ain-observation-panel { contain: none; height: 420px; min-height: 420px; max-height: 420px; }
   .ain-workbench .ain-ue-comparison { contain: none; }
 }
+/* 主图层与信号子图层：主视图用下划线，信号子层用浅色胶囊。 */
+.ain-workbench .ain-observation-map .ain-layer-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.ain-workbench .ain-observation-map .ain-layer-primary { background: transparent; padding: 0; gap: 2px; }
+.ain-workbench .ain-observation-map .ain-layer-primary button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 4px 8px; min-height: 26px; font-size: 11px; background: transparent; box-shadow: none; }
+.ain-workbench .ain-observation-map .ain-layer-primary button[aria-pressed='true'] { color: #116cac; background: transparent; border-color: transparent; border-bottom-color: #1685ff; box-shadow: none; font-weight: 700; }
+.ain-workbench .ain-observation-map .ain-layer-secondary { padding: 2px; background: #f2f8ff; }
+.ain-workbench .ain-observation-map .ain-layer-secondary button { padding: 3px 7px; min-height: 24px; font-size: 10px; }
+.ain-workbench .ain-observation-map .ain-layer-secondary button[aria-pressed='true'] { color: #0f6aab; }
+.ain-workbench .ain-observation-map .ain-map-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; margin-bottom: 4px; color: #4c6b8f; font-size: 10px; }
+.ain-workbench .ain-observation-map .ain-map-summary > span { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.ain-workbench .ain-observation-map .ain-map-summary strong { color: #1f568e; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ain-workbench .ain-observation-map .ain-map-clear { border: 0; background: transparent; color: #4c6b8f; padding: 0 2px; font-size: 10px; text-decoration: underline; }
+.ain-workbench .ain-observation-map .ain-variance-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin-bottom: 4px; color: #4c6b8f; font-size: 10px; }
+.ain-workbench .ain-observation-map .ain-variance-scale { display: inline-block; flex: 0 1 110px; min-width: 60px; height: 7px; border: 1px solid #d7e4f0; border-radius: 999px; }
+.ain-workbench .ain-observation-map .ain-observation-cell { cursor: pointer; transition: opacity .12s ease; }
+.ain-workbench .ain-observation-map .ain-observation-cell:hover { opacity: .95; }
+@media (prefers-reduced-motion: reduce) { .ain-workbench .ain-observation-map .ain-observation-cell { transition: none; } }
+/* 工作台通用的紧凑规则会隐藏图的说明；本图需要口径说明，保留可展开的技术说明。 */
+.ain-app.ain-shell .ain-workbench .ain-observation .ain-observation-map .ain-slot-heading p,
+.ain-app.ain-shell .ain-workbench .ain-observation .ain-observation-map .ain-map-explanation { display: block; }
+@media (max-width: 600px) {
+  .ain-workbench .ain-observation-map .ain-map-summary { font-size: 9px; }
+}

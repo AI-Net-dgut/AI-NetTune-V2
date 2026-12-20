@@ -33,6 +33,17 @@ export interface HeatCell { x: number; y: number; value: number; count: number }
 export interface SpatialPoint {
   x: number; y: number; value: number; variance: number | null;
 }
+export type SpatialFallbackReason = "kriging_unavailable" | "insufficient_samples" | "fit_failed";
+export interface SpatialGrid {
+  xMin: number; xMax: number; yMin: number; yMax: number;
+  cellSize: { x: number; y: number };
+}
+export interface SpatialSummary {
+  weakThresholdDbm: number | null;
+  weakGridCount: number | null;
+  weakGridRatio: number | null;
+  sampledGridCount: number;
+}
 export interface SpatialMapData {
   scope: QueryScope;
   metric: "rsrp";
@@ -41,6 +52,11 @@ export interface SpatialMapData {
   samplePoints: number;
   points: SpatialPoint[];
   cellSize: { x: number; y: number };
+  grid: SpatialGrid | null;
+  fallbackReason: SpatialFallbackReason | null;
+  varianceUnit: string | null;
+  minSamples: number;
+  summary: SpatialSummary | null;
   varianceNotice: string;
 }
 export interface DashboardData {
