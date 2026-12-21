@@ -210,6 +210,12 @@ function makeApi(fetchImpl) {
   assert.equal(old.data.initial_violations, undefined);
   assert.equal(old.data.answer_validation.metrics?.checks, undefined);
   assert.equal(old.data.presentation, undefined);
+  assert.equal(old.data.plans, undefined);
+  assert.equal(old.data.charts, undefined);
+  assert.equal(old.data.plan_absent_reason, undefined);
+  assert.equal(old.data.evidence[0].title, undefined);
+  assert.equal(old.data.evidence[0].summary, undefined);
+  assert.equal(old.data.evidence[0].targets, undefined);
   assert.equal(presentation.metricFacts(old.data.answer_validation).length, 0);
 
   const sectionedAnswer = [
@@ -606,7 +612,148 @@ function makeApi(fetchImpl) {
   assert.match(legacyPlanMarkup, /处理方案与仿真比较/);
   assert.match(legacyPlanMarkup, /新增单载波/);
 
-  console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析、presentation 解析与渲染回退');
+  const insufficientResponse = contract.parseV2Response({
+    code: 0,
+    message: '数据不足',
+    data: {
+      status: 'success',
+      answer: '所选窗口内没有可用采样，请调整时间或查询对象。',
+      tool_calls: 1,
+      retry_count: 0,
+      presentation: {
+        verdict: {
+          status: 'insufficient_data', label: '数据不足', target: null, severity: 'unknown',
+          current_state: 'unknown', summary: '所选窗口内没有可用采样，请调整时间或查询对象。',
+          confidence_note: '现有数据不足以判断网络是否正常。',
+        },
+        facts: [], causes: [], limitations: ['所选窗口内没有可用采样，请调整时间或查询对象。'],
+        recommendations: [],
+        data_quality: {
+          requested_window: { start: '2025-12-01 09:00:00', end: '2025-12-01 10:00:00' },
+          effective_window: null, data_status: 'no_data', range_notice: '', sample_count: 0,
+        },
+        coverage: { checked: [{ key: 'query_kpi', label: '网络指标查询' }], not_checked: [] },
+      },
+      plans: [], plan_absent_reason: '数据不足，未生成方案。', charts: [],
+      answer_validation: {
+        ok: true, violations: [], cited_evidence: [], valid_evidence: [],
+        metrics: { status: 'not_checked', checked: 0, checks: [], violations: [] },
+        window: { status: 'not_checked', violations: [] },
+      },
+      evidence: [{ id: 'E001', tool: 'query_kpi', status: 'success', cited: false }],
+      versions: null, steps: [], hypotheses: [],
+      hypothesis_summary: { total: 0, by_status: {}, external_suggestions: 0 },
+    },
+  }, 200);
+  assert.equal(insufficientResponse.data.presentation.verdict.status, 'insufficient_data');
+  assert.equal(insufficientResponse.data.presentation.verdict.target, '');
+  assert.deepEqual(Array.from(insufficientResponse.data.plans), []);
+  assert.deepEqual(Array.from(insufficientResponse.data.charts), []);
+  assert.equal(insufficientResponse.data.plan_absent_reason, '数据不足，未生成方案。');
+  const insufficientStatus = presentation.resultStatus(insufficientResponse);
+  assert.equal(insufficientStatus.label, '证据不足');
+  assert.equal(insufficientStatus.tone, 'warning');
+
+  const insufficientMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: insufficientResponse,
+    onSwitchToV1: () => {},
+  }));
+  assert.match(insufficientMarkup, /数据不足/);
+  assert.match(insufficientMarkup, /所选窗口内没有可用采样，请调整时间或查询对象。/);
+  assert.match(insufficientMarkup, /当前范围无数据/);
+  assert.match(insufficientMarkup, /本次核查范围/);
+  assert.doesNotMatch(insufficientMarkup, /已核对/);
+  assert.doesNotMatch(insufficientMarkup, /本次分析未返回可展示的结论/);
+  assert.doesNotMatch(insufficientMarkup, /AP-01/);
+
+  const insufficientPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: insufficientResponse,
+      question: '查询',
+      window: null,
+      requestId: 7,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(insufficientPlanMarkup, /数据不足，未生成方案。/);
+
+  const fieldResponse = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      evidence: [{
+        id: 'E001', tool: 'fault_diagnosis', status: 'success', cited: true,
+        versions: { data_source: 'raw' },
+        title: 'AP-01 当前窗口故障研判',
+        summary: 'RSRP 均值 -102.1 dBm，弱覆盖采样占比 63%，判定覆盖故障（中等）',
+        window: { start: '2026-01-03 09:00:00', end: '2026-01-03 10:00:00' },
+        data_status: 'ok',
+        targets: [{ object_type: 'ap', object_id: 'AP-01', metric: 'RSRP' }],
+      }],
+      plans: [{
+        id: 'plan-001', name: '调整 AP-01 倾角', target_ap: 'AP-01',
+        parameters: [{ name: '倾角', current: 8, suggested: 14, unit: '度' }],
+        effects: [{ metric: 'RSRP', before: -102.1, after: -96.4, unit: 'dBm', delta: 5.7 }],
+        rationale: '改善弱覆盖', prerequisites: ['确认现场遮挡'], risks: ['可能影响相邻区域'],
+        evidence_ids: ['E002'], source: 'simulate_plan_candidates',
+      }],
+      charts: [{
+        kind: 'trend', object_type: 'ap', object_id: 'AP-01', metric: 'RSRP',
+        window: { start: '2026-01-03 09:00:00', end: '2026-01-03 10:00:00' },
+        evidence_ids: ['E001'],
+      }],
+      plan_absent_reason: '',
+    },
+  }, 200);
+  const parsedFields = fieldResponse.data;
+  assert.equal(parsedFields.evidence[0].title, 'AP-01 当前窗口故障研判');
+  assert.equal(parsedFields.evidence[0].summary, 'RSRP 均值 -102.1 dBm，弱覆盖采样占比 63%，判定覆盖故障（中等）');
+  assert.equal(parsedFields.evidence[0].targets[0].object_id, 'AP-01');
+  assert.equal(parsedFields.evidence[0].window.end, '2026-01-03 10:00:00');
+  assert.equal(parsedFields.evidence[0].data_status, 'ok');
+  assert.equal(parsedFields.plans.length, 1);
+  assert.equal(parsedFields.plans[0].name, '调整 AP-01 倾角');
+  assert.equal(parsedFields.plans[0].parameters[0].current, '8');
+  assert.equal(parsedFields.plans[0].parameters[0].suggested, '14');
+  assert.equal(parsedFields.plans[0].effects[0].before, '-102.1');
+  assert.equal(parsedFields.plans[0].effects[0].delta, '5.7');
+  assert.equal(parsedFields.charts.length, 1);
+  assert.equal(parsedFields.charts[0].kind, 'trend');
+  assert.equal(parsedFields.charts[0].window?.start, '2026-01-03 09:00:00');
+  assert.equal(parsedFields.plan_absent_reason, '');
+
+  const readableMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: fieldResponse,
+    onSwitchToV1: () => {},
+  }));
+  assert.match(readableMarkup, /查看证据来源（1）/);
+  assert.match(readableMarkup, /AP-01 当前窗口故障研判/);
+  assert.match(readableMarkup, /RSRP 均值 -102\.1 dBm/);
+  assert.match(readableMarkup, /对象：AP-01 RSRP/);
+  assert.doesNotMatch(readableMarkup, /E001/);
+
+  const planCandidateMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: fieldResponse,
+      question: '分析 AP-01',
+      window: null,
+      requestId: 8,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(planCandidateMarkup, /候选方案/);
+  assert.match(planCandidateMarkup, /调整 AP-01 倾角/);
+  assert.match(planCandidateMarkup, /倾角：8 度 → 14 度/);
+  assert.match(planCandidateMarkup, /RSRP：-102\.1 dBm → -96\.4 dBm（变化 5\.7 dBm）/);
+  assert.match(planCandidateMarkup, /确认现场遮挡/);
+  assert.match(planCandidateMarkup, /可能影响相邻区域/);
+
+  console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析、presentation 解析与渲染回退、数据不足与可读证据/方案字段');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

@@ -187,6 +187,10 @@
   background: var(--ain-surface);
 }
 .ain-v2-recommendation h5 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   color: var(--ain-text-strong);
   font-size: 13px;
@@ -202,6 +206,51 @@
 }
 .ain-v2-recommendation .ain-v2-note {
   margin-top: 4px;
+}
+.ain-v2-plan-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--ain-text);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.ain-v2-plan-list li + li {
+  margin-top: 2px;
+}
+.ain-v2-evidence {
+  margin-top: 10px;
+}
+.ain-v2-evidence-list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ain-v2-evidence-item {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ain-border);
+  border-radius: 8px;
+  background: var(--ain-surface);
+}
+.ain-v2-evidence-item strong {
+  color: var(--ain-text-strong);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.ain-v2-evidence-item p {
+  margin: 4px 0 0;
+  color: var(--ain-text);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ain-v2-evidence-item .ain-v2-note {
+  margin-top: 3px;
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
 }
 
 @media (max-width: 760px) {

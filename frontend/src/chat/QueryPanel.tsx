@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from 'react-dom';
 import { WorkspacePresentationContext } from '../pages/workbench/WorkspacePresentationContext';
 import type useNetworkQuery from "../hooks/useNetworkQuery";
-import type { DashboardData, QueryScope, SpatialMapData } from "../types/backend";
+import type { DashboardData, MetricKey, QueryScope, SpatialMapData } from "../types/backend";
 import type { ForecastHandoff } from "../forecast/types";
 import { scopeLabel } from "../services/backend";
 import ManagementModule from "../components/management/ManagementModule";
@@ -25,6 +25,19 @@ import { V2_EXAMPLES } from "../v2/examples";
 import { resultStatus } from "../v2/presentation";
 import type { AnalysisMode, V2AnalysisView } from "../v2/useV2Analysis";
 import "./QueryPanel.css";
+
+const V2_CHART_METRICS: Record<string, MetricKey> = {
+  RSRP: "rsrpDbm",
+  SINR: "sinrDb",
+  "吞吐量": "throughputMbps",
+  throughput: "throughputMbps",
+  "PRB": "resourceUtilizationPct",
+  "PRB 利用率": "resourceUtilizationPct",
+  "时延": "latencyMs",
+  latency: "latencyMs",
+  "丢包率": "packetLossPct",
+  packet_loss: "packetLossPct",
+};
 
 const EXAMPLES = [
   { label: "全网异常", hint: "分析异常原因并比较方案", question: "分析当前网络异常及原因，给出处理方案并比较仿真预计效果" },
@@ -106,6 +119,33 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
   const analysisMismatch = Boolean(diagnosis && scope && !sameQueryScope(diagnosis.scope, scope));
   const userMismatch = Boolean(userResult && scope && !sameQueryScope(userResult.scope, scope));
   const currentEvidenceSelection = evidenceSelection?.diagnosisId === query.diagnosisId && evidenceSelection?.requestId === query.requestId ? evidenceSelection : null;
+  const v2Data = v2.result?.data;
+  const v2Presentation = v2Data?.presentation;
+  const v2ChartReady = Boolean(
+    v2Mode && data && data.metrics.length > 0
+    && v2.result?.code === 0 && v2Data?.status === "success"
+    && v2.window && sameQueryScope(v2.window, data.scope)
+    && v2Presentation?.verdict?.status !== "insufficient_data",
+  );
+  const v2FocusIds = [
+    v2Presentation?.verdict?.target,
+    ...(v2Presentation?.facts ?? []).map(fact => fact.object_id),
+    ...(v2Data?.hypotheses ?? []).flatMap(hypothesis => hypothesis.statement.match(/\b(?:AP|UE)-\d+\b/gi) ?? []),
+  ].filter((id): id is string => Boolean(id));
+  const v2FocusTarget = data
+    ? v2FocusIds.find(id => data.nodes.some(node => node.id === id))
+    : undefined;
+  const v2FocusFact = (v2Presentation?.facts ?? []).find(fact => fact.object_id === v2FocusTarget)
+    ?? v2Presentation?.facts?.[0];
+  const v2FocusMetric = v2FocusFact
+    ? V2_CHART_METRICS[v2FocusFact.metric] ?? V2_CHART_METRICS[v2FocusFact.metric.toUpperCase()]
+    : undefined;
+  const v2ChartSelection: EvidenceSelection | undefined = v2ChartReady ? {
+    id: v2.requestId,
+    view: "trend",
+    ...(v2FocusTarget ? { objectId: v2FocusTarget } : {}),
+    ...(v2FocusMetric ? { metric: v2FocusMetric } : {}),
+  } : undefined;
   const dataStatus = dataLoading ? "数据加载中" : dataError ? "数据加载失败" : !data ? "当前范围暂无数据" : replay && !data.metrics.length ? "当前时刻暂无采样" : "";
   const v2Status = v2.pending ? "深度分析中…" : v2.error ? "深度分析未完成" : v2ResultStatus ? `深度分析 · ${v2ResultStatus.label}` : "深度分析";
   const status = forecastMode ? forecastPending ? "预测研判中…" : "预测风险研判" : dataStatus || (v2Mode ? v2Status : query.pending ? "正在分析" : currentEmpty ? "当前窗口暂无采样" : followingLive ? "实时跟随" : query.error ? "请求失败" : result ? "已返回" : historical ? "历史回顾，可提问" : replay ? "已固定，可提问" : "等待提问");
@@ -305,7 +345,27 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
         : <section className="ain-ai-management-empty" aria-label="处理建议与效果"><h3>处理建议与效果</h3><p>{query.pending ? "正在研判本次问题，方案将在结果返回后展示。" : query.error ? "本次研判未完成，请返回问题研判页重试。" : "本次回答未提供处理方案，可继续提问需要处理的异常及目标。"}</p></section>)}
   </>);
   const diagnosisContent = v2Mode
-    ? <V2Diagnosis view={v2} onSwitchToV1={() => onAnalysisModeChange("v1")} />
+    ? <>
+        <V2Diagnosis view={v2} onSwitchToV1={() => onAnalysisModeChange("v1")} />
+        {v2ChartReady && data && (
+          <DiagnosisCharts
+            key={`v2-chart-${v2.requestId}-${data.scope.start}-${data.scope.end}-${v2FocusTarget ?? "all"}`}
+            data={data}
+            diagnosis={null}
+            toolResult={null}
+            spatial={spatial}
+            spatialPending={spatialPending}
+            spatialError={spatialError}
+            onSpatialRetry={onSpatialRetry}
+            busy
+            onTool={() => {}}
+            selection={v2ChartSelection}
+            headerNote="基于当前窗口已加载的采样与空间数据；图表交互沿用标准分析，不发起新的后端查询。基准窗口对比等待后端 charts 字段。"
+            allowToolQueries={false}
+            focusOnSelection={false}
+          />
+        )}
+      </>
     : v1DiagnosisContent;
   const planContent = v2Mode
     ? <V2Plan view={v2} onSwitchToV1={() => onAnalysisModeChange("v1")} />

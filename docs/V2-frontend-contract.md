@@ -38,18 +38,39 @@
 | `limitations[]` | 原因与限制下方的分析限制列表 |
 | `data_quality` | 结论卡下方提示（`data_status` 非 ok 或 `range_notice` 非空时） |
 | `coverage` | 折叠的“本次核查范围”（已核查/未核查） |
-| `recommendations[]` / `plan_absent_reason` | “方案效果”页：结构化文字建议或未生成方案原因；不替代 `plans` 与仿真交互 |
+| `recommendations[]` | “方案效果”页：结构化文字建议 |
 | `answer` | 有结构化结论时作为折叠的“查看模型详细说明”，不再按【章节】解析；无结构化 verdict 时才用于结论回退 |
+
+组长确认的第一版顶层字段（与 `presentation` 并列）：
+
+| 顶层字段 | 展示位置 |
+| --- | --- |
+| `plans[]` | “方案效果”页只读展示候选方案：名称、目标 AP、参数前后值、效果前后值与变化、理由、前提、风险；参数编辑与仿真交互仍使用标准分析 |
+| `plan_absent_reason` | 无候选方案时展示原因；优先于旧的 `presentation.plan_absent_reason` |
+| `charts[]` | 当前仅解析保留，尚未渲染；当前窗口图表由已加载数据复用 V1 组件，对比基准窗口等图表等后端 `charts` 接入 |
+| `evidence[].title/summary/window/data_status/targets` | 仅已引用且 `title`/`summary` 有值的证据以折叠“查看证据来源”展示；不显示证据编号 |
 
 回退规则：
 
 - 有 `verdict` 用结构化结论；否则沿用 `answer` 章节解析（无章节时首段结论）。
 - `facts` 非空用 `presentation.facts`；否则用 `answer_validation.metrics.checks`。
 - `causes`/`limitations` 任一非空用结构化原因；否则用有效 `hypotheses`。
-- `recommendations`/`plan_absent_reason` 至少出现一个时走结构化方案页；否则解析 `answer` 的方案章节。
-- 证据可读来源（`evidence.title/summary`）尚未接入；当前仍不展示 E 编号、工具步骤、版本与校验明细。
+- 方案页优先展示 `data.plans`；其次 `presentation.recommendations`；两者都无内容时展示 `data.plan_absent_reason`（兼容旧的 `presentation.plan_absent_reason`）；仍无则解析 `answer` 的方案章节。
+- 证据可读字段有值时展示；缺失时保持隐藏。所有情况下都不展示 E 编号、工具步骤、版本与校验明细。
 
-检查：`node frontend/scripts/check-v2-assistant.cjs` 覆盖 `presentation` 解析、部分缺字段回退、SSR 渲染与旧响应兼容。
+## 数据不足（code=0）
+
+- 无数据或样本不足时，接口返回 HTTP 200、`code=0`、`data.status=success`、`data.message="数据不足"`、`presentation.verdict.status=insufficient_data`；`answer` 是程序生成的说明，不采用模型原文。
+- 前端状态徽标显示“证据不足”，结论卡标题为“数据不足”，摘要、可信度说明、数据质量提示和核查范围来自 `presentation`；`answer_validation.metrics.status=not_checked` 时来源标注“未核对”，不得显示“已核对”。不渲染当前窗口图表；方案页显示 `data.plan_absent_reason`。
+- 真正的回答校验失败仍是 40901：隐藏回答，给出用户能理解的提示，并允许手动切回标准分析。
+
+## 当前窗口图表复用
+
+- 深度分析成功且工作台已加载的窗口数据与 V2 请求窗口一致时，复用 V1 的 `DiagnosisCharts` 渲染指标趋势、覆盖热力图、连接关系、对象对比。
+- 初始对象和指标优先取 `presentation.verdict.target`、`presentation.facts[].object_id/metric`；没有时回退为全网和默认指标。
+- 不发起新的 V1 查询：隐藏“查询范围热力图/连接”按钮；对比基准窗口的图表等后端 `charts` 接入后再处理。
+
+检查：`node frontend/scripts/check-v2-assistant.cjs` 覆盖 `presentation` 解析、部分缺字段回退、可读证据、顶层 `plans/charts/plan_absent_reason`、数据不足状态、SSR 渲染与旧响应兼容。
 
 ## data 新字段示例（节选）
 
