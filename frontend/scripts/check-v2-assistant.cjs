@@ -753,6 +753,43 @@ function makeApi(fetchImpl) {
   assert.match(planCandidateMarkup, /确认现场遮挡/);
   assert.match(planCandidateMarkup, /可能影响相邻区域/);
 
+  const multiPlanResponse = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      plans: [
+        {
+          id: 'plan-001', name: '调整倾角', target_ap: 'AP-01',
+          parameters: [{ name: '倾角', current: 8, suggested: 14, unit: '度' }],
+          effects: [{ metric: 'RSRP', before: -102.1, after: -96.4, unit: 'dBm', delta: 5.7 }],
+        },
+        {
+          id: 'plan-002', name: '调整发射功率', target_ap: 'AP-01',
+          parameters: [{ name: '发射功率', current: 33, suggested: 36, unit: 'dBm' }],
+          effects: [{ metric: 'RSRP', before: -102.1, after: -99.1, unit: 'dBm', delta: 3 }],
+        },
+      ],
+      plan_absent_reason: '',
+    },
+  }, 200);
+  const multiPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: multiPlanResponse,
+      question: '分析 AP-01',
+      window: null,
+      requestId: 9,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(multiPlanMarkup, /切换方案/);
+  assert.match(multiPlanMarkup, /调整发射功率/);
+  assert.match(multiPlanMarkup, /倾角：8 度 → 14 度/);
+  assert.match(multiPlanMarkup, /aria-pressed="true"/);
+  assert.doesNotMatch(multiPlanMarkup, /发射功率：33 dBm → 36 dBm/);
+
   console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析、presentation 解析与渲染回退、数据不足与可读证据/方案字段');
 })().catch(error => {
   console.error(error);

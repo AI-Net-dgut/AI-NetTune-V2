@@ -14,7 +14,7 @@ import DiagnosisReply, { ReplyText } from "./DiagnosisAnswer";
 import DiagnosisCharts from "./DiagnosisCharts";
 import UserTrendChart from "./UserTrendChart";
 import { userMetricForEvidence } from "./causeEvidence";
-import type { EvidenceSelection } from "./DiagnosisCharts";
+import type { EvidenceSelection, EvidenceView } from "./DiagnosisCharts";
 import { sameQueryScope } from "./diagnosisModel";
 import { hasHistoryTimeHint } from "../replay/historyQuestion";
 import { needsFutureForecast } from "../replay/analysisSnapshot";
@@ -38,6 +38,16 @@ const V2_CHART_METRICS: Record<string, MetricKey> = {
   "丢包率": "packetLossPct",
   packet_loss: "packetLossPct",
 };
+const V2_CHART_VIEWS: Record<string, EvidenceView> = {
+  trend: "trend",
+  coverage: "coverage",
+  connections: "connections",
+  comparison: "comparison",
+};
+function metricKeyFromV2(metric: string | undefined): MetricKey | undefined {
+  if (!metric) return undefined;
+  return V2_CHART_METRICS[metric] ?? V2_CHART_METRICS[metric.toUpperCase()];
+}
 
 const EXAMPLES = [
   { label: "全网异常", hint: "分析异常原因并比较方案", question: "分析当前网络异常及原因，给出处理方案并比较仿真预计效果" },
@@ -121,13 +131,20 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
   const currentEvidenceSelection = evidenceSelection?.diagnosisId === query.diagnosisId && evidenceSelection?.requestId === query.requestId ? evidenceSelection : null;
   const v2Data = v2.result?.data;
   const v2Presentation = v2Data?.presentation;
+  const v2ChartRefs = v2Data?.charts ?? [];
+  const v2LoadedChartRefs = data
+    ? v2ChartRefs.filter(chart => !chart.window
+      || (chart.window.start === data.scope.start && chart.window.end === data.scope.end))
+    : [];
   const v2ChartReady = Boolean(
     v2Mode && data && data.metrics.length > 0
     && v2.result?.code === 0 && v2Data?.status === "success"
     && v2.window && sameQueryScope(v2.window, data.scope)
     && v2Presentation?.verdict?.status !== "insufficient_data",
   );
+  const v2InitialChart = v2LoadedChartRefs[0];
   const v2FocusIds = [
+    v2InitialChart?.object_id,
     v2Presentation?.verdict?.target,
     ...(v2Presentation?.facts ?? []).map(fact => fact.object_id),
     ...(v2Data?.hypotheses ?? []).flatMap(hypothesis => hypothesis.statement.match(/\b(?:AP|UE)-\d+\b/gi) ?? []),
@@ -137,14 +154,18 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
     : undefined;
   const v2FocusFact = (v2Presentation?.facts ?? []).find(fact => fact.object_id === v2FocusTarget)
     ?? v2Presentation?.facts?.[0];
-  const v2FocusMetric = v2FocusFact
-    ? V2_CHART_METRICS[v2FocusFact.metric] ?? V2_CHART_METRICS[v2FocusFact.metric.toUpperCase()]
+  const v2FocusMetric = metricKeyFromV2(v2InitialChart?.metric) ?? metricKeyFromV2(v2FocusFact?.metric);
+  const v2InitialView: EvidenceView = (v2InitialChart?.kind && V2_CHART_VIEWS[v2InitialChart.kind]) || "trend";
+  const v2ComparisonRef = v2LoadedChartRefs.find(chart => chart.kind === "comparison");
+  const v2CompareKind = v2ComparisonRef?.object_type === "ap" || v2ComparisonRef?.object_type === "ue"
+    ? v2ComparisonRef.object_type
     : undefined;
   const v2ChartSelection: EvidenceSelection | undefined = v2ChartReady ? {
     id: v2.requestId,
-    view: "trend",
+    view: v2InitialView,
     ...(v2FocusTarget ? { objectId: v2FocusTarget } : {}),
     ...(v2FocusMetric ? { metric: v2FocusMetric } : {}),
+    ...(v2CompareKind ? { compareKind: v2CompareKind } : {}),
   } : undefined;
   const dataStatus = dataLoading ? "数据加载中" : dataError ? "数据加载失败" : !data ? "当前范围暂无数据" : replay && !data.metrics.length ? "当前时刻暂无采样" : "";
   const v2Status = v2.pending ? "深度分析中…" : v2.error ? "深度分析未完成" : v2ResultStatus ? `深度分析 · ${v2ResultStatus.label}` : "深度分析";
@@ -177,10 +198,6 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
       if (!message.trim() || disabled || dataLoading || dataError || v2.pending) return;
       if (currentEmpty) {
         setSendNotice("当前统计窗口暂无采样，暂不能发起深度分析；请调整范围后重试。");
-        return;
-      }
-      if (historical) {
-        setSendNotice("历史回顾模式继续使用标准分析，请切换回标准分析。");
         return;
       }
       if (needsFutureForecast(message)) {
@@ -360,7 +377,9 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
             busy
             onTool={() => {}}
             selection={v2ChartSelection}
-            headerNote="基于当前窗口已加载的采样与空间数据；图表交互沿用标准分析，不发起新的后端查询。基准窗口对比等待后端 charts 字段。"
+            headerNote={v2LoadedChartRefs.length > 0
+              ? "按后端 charts 引用与当前窗口已加载的采样显示；图表交互沿用标准分析，不发起新的后端查询。"
+              : "基于当前窗口已加载的采样与空间数据；图表交互沿用标准分析，不发起新的后端查询。基准窗口对比等待后端 charts 字段。"}
             allowToolQueries={false}
             focusOnSelection={false}
           />
@@ -404,7 +423,7 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
           title={v2Available ? "深度分析：先查证再判断（校园单窗口）" : v2UnavailableReason}
           onClick={() => { setSendNotice(""); onAnalysisModeChange("v2"); }}>深度分析</button>
       </div>
-      {v2Mode && <span className="ain-ai-mode-note">仅支持校园单窗口；历史回顾与预测请使用标准分析</span>}
+      {v2Mode && <span className="ain-ai-mode-note">仅支持校园单窗口；支持历史时间窗；预测研判请使用标准分析</span>}
       {!v2Mode && !v2Available && v2UnavailableReason && <span className="ain-ai-mode-note">{v2UnavailableReason}</span>}
     </div>}
     {forecastMode && <div className="ain-forecast-task-mode"><strong>当前任务：预测风险研判</strong>

@@ -25,7 +25,13 @@ const RAW_METRICS: Partial<Record<MetricKey, string>> = {
 };
 
 export type EvidenceView = "trend" | "coverage" | "connections" | "comparison";
-export type EvidenceSelection = { id: number; view: EvidenceView; objectId?: string; metric?: MetricKey };
+export type EvidenceSelection = {
+  id: number;
+  view: EvidenceView;
+  objectId?: string;
+  metric?: MetricKey;
+  compareKind?: "ap" | "ue";
+};
 
 function EvidenceMap({ data, spatial, target, onSelect, connections }: {
   data: DashboardData; spatial: SpatialMapData | null; target: ObservationTarget; connections: boolean;
@@ -107,7 +113,7 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
   const [view, setView] = useState<EvidenceView>(selection?.view ?? (diagnosis?.answerFocus?.kind === "connections" ? "connections" : toolView) ?? "trend");
   // 原始趋势没有逐点对象标识，默认用已加载采样完成对象/指标联动。
   const [useTool, setUseTool] = useState(Boolean(!selection && toolView && toolView !== "trend" && !toolResult?.diagnosis && !userSubject));
-  const [compareKind, setCompareKind] = useState<"ap" | "ue">("ue");
+  const [compareKind, setCompareKind] = useState<"ap" | "ue">(selection?.compareKind ?? "ue");
   const raw = useMemo(() => observationTrend(data.metrics, target, metric), [data.metrics, target, metric]);
   const points = useMemo(() => binObservationTrend(raw, 240), [raw]);
   const meta = METRIC_META[metric];
