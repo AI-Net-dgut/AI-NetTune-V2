@@ -225,7 +225,9 @@ python scripts/doctor.py    # 环境+数据一键自检，退出码 0 = 可以�
 ```
 
 > Windows 上装了多个 Python？优先用 `powershell -ExecutionPolicy Bypass -File scripts\start_backend.ps1`，
-> 它会自动挑 ≥3.10 的解释器并检查数据与依赖。
+> 它会自动挑 ≥3.10 的解释器（含 3.14）并启动后端；缺少 Kriging 依赖时会自动安装
+> `PyKrige==1.7.3` / `scipy==1.18.1`（需联网）。离线演示可加 `-SkipKrigingSetup` 跳过安装，
+> 此时覆盖估算 / 估计可信度会按设计降级。
 
 ### 第 1 步：放数据
 
@@ -320,7 +322,7 @@ setx LLM_URL "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 |---|---|---|
 | `python scripts/doctor.py` 退出码非 0 | 解释器 <3.10 / 依赖缺失 / 数据未放 | 按上面的提示逐项修；Windows 用 `start_backend.ps1` |
 | 后端启动但 `/api/health` 的 `data.ok=false` | 数据文件名不对或不在 `data/` | `python scripts/prepare_data.py --apply` 后重启 |
-| 启动日志出现 `prophet=off` / `kriging=off` | 没装 prophet / PyKrige | 不影响使用：自动降级移动平均 / 网格均值；要全功能就补装 |
+| 启动日志出现 `prophet=off` / `kriging=off` | 没装 prophet / PyKrige（或离线自动安装失败） | 服务会自动降级；要全功能按上方安装依赖；Windows 用 `start_backend.ps1` 会自动补装 PyKrige/scipy |
 | 前端页面报 502 / 一直转圈 | 后端没起，或端口与 `VITE_PROXY_TARGET` 不一致 | 先确认 <http://127.0.0.1:8000/api/health> 可访问 |
 | 页面提示"预测接口尚未接入（HTTP 404）" | 后端是旧版本或未启动 | 重启后端，确认 `/api/forecast/preview` 可用 |
 | 徽标一直是 `意图·规则`、AI 文本不出现 | 后端进程没读到 key | 重开终端 → 重启后端；展开「AI 文本状态」看具体原因 |
@@ -439,7 +441,7 @@ AI-NetTune/
 │   ├── audit_data.py  # 数据对账（两表异常组/渐变征兆/阈值自洽/占用率语义）
 │   ├── find_dead_code.py # 前端死代码分析（可达性扫描 + 删除命令）
 │   ├── prepare_data.py # 规整 data/ 下的 "(1)" 文件名
-│   └── start_backend.ps1 # Windows 一键启动（自动挑 ≥3.10 解释器，-Reload / -Port）
+│   └── start_backend.ps1 # Windows 一键启动（自动挑 ≥3.10 解释器，缺 PyKrige/scipy 时自动安装；-Reload / -Port / -SkipKrigingSetup）
 ├── tests/
 │   ├── run_tests.py   # 零依赖测试运行器（不需要 pytest / httpx）
 │   └── test_contract.py  # 接口契约测试（86 项，以 run_tests 输出为准）
