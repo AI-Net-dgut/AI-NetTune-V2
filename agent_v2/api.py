@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .availability import insufficient_response
 from .orchestrator import DynamicOrchestrator
+from .presentation import build_presentation_payload
 from .registry import create_default_registry
 from .versions import collect_version_info
 
@@ -80,6 +81,27 @@ def _public_trace(result):
     }
 
 
+def _attach_presentation(data, result, req, *, presentation=None):
+    """把确定性展示层结果挂到响应 data 上，保持所有旧字段不变。"""
+    bundle = build_presentation_payload(
+        result,
+        question=req.message,
+        requested_window={"start": req.window_start, "end": req.window_end},
+    )
+    data["presentation"] = presentation or bundle["presentation"]
+    data["plans"] = bundle["plans"]
+    data["plan_absent_reason"] = bundle["plan_absent_reason"]
+    data["charts"] = bundle["charts"]
+    meta_by_id = {item["id"]: item for item in bundle["evidence_meta"]}
+    for evidence in data.get("evidence", []):
+        meta = meta_by_id.get(evidence.get("id"))
+        if not meta:
+            continue
+        for key in ("title", "summary", "window", "data_status", "targets"):
+            evidence[key] = meta.get(key)
+    return data
+
+
 def analyze(req, registry, planner):
     context = dict(scenario=req.scenario, win_start=req.window_start, win_end=req.window_end)
 
@@ -109,7 +131,9 @@ def analyze(req, registry, planner):
     missing = insufficient_response(req, result)
     if missing:
         text = missing["verdict"]["summary"]
-        return {"code": 0, "message": "数据不足", "data": {
+        evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
+                     "cited": False, "versions": e.get("versions")} for e in result["evidence"]]
+        data = {
             "status": "success", "answer": text, "presentation": missing,
             "plans": [], "plan_absent_reason": "数据不足，未生成方案。", "charts": [],
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
@@ -120,9 +144,10 @@ def analyze(req, registry, planner):
                                   "window": {"status": "not_checked", "checks": [],
                                              "requested": [req.window_start, req.window_end],
                                              "violations": []}},
-            "evidence": [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
-                          "cited": False, "versions": e.get("versions")} for e in result["evidence"]],
-            "versions": collect_version_info(), **_public_trace(result)}}
+            "evidence": evidence,
+            "versions": collect_version_info(), **_public_trace(result)}
+        _attach_presentation(data, result, req, presentation=missing)
+        return {"code": 0, "message": "数据不足", "data": data}
     valid = set(check.get("valid_evidence", [])) & set(check.get("cited_evidence", []))
     evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
                  "cited": e["evidence_id"] in valid, "versions": e.get("versions")}
@@ -137,11 +162,14 @@ def analyze(req, registry, planner):
     ok = status == "success"
     msg = {"success": "分析完成", "validation_failed": "回答未通过校验",
            "max_steps_reached": "已达到分析步数上限"}[status]
-    return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
-            "message": msg, "data": {"status": status, "answer": result["answer"] if ok else None,
+    data = {"status": status, "answer": result["answer"] if ok else None,
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
             "answer_validation": check, "evidence": evidence,
-            "versions": collect_version_info(), **_public_trace(result)}}
+            "versions": collect_version_info(), **_public_trace(result)}
+    if ok:
+        _attach_presentation(data, result, req)
+    return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
+            "message": msg, "data": data}
 
 
 @router.post("/api/v2/agent/chat", tags=["V2"])

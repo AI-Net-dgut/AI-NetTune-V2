@@ -53,7 +53,7 @@ from agent_v2.presentation import (
 - `build_presentation_payload(result, *, question="", requested_window=None) -> dict`
   一次性返回 `{presentation, evidence_meta, plans, plan_absent_reason, charts}`，推荐 `api.py` 直接使用。
 
-接入示例（`api.py` 普通成功分支与 `insufficient_response` 分支共用；`insufficient_response` 的 `presentation.verdict.status` 会是 `insufficient_data`、`plans=[]`，仍保持 HTTP 200 / `code=0` / `status=success`，不伪装成 40901）：
+接入示例（`api.py` 普通成功分支与 `insufficient_response` 分支共用；`insufficient_response` 的 `presentation.verdict.status` 会是 `insufficient_data`、`plans=[]`，仍保持 HTTP 200 / `code=0` / `status=success`，不伪装成 40901）。当前 `agent_v2/api.py` 已在 `analyze()` 的成功分支与数据不足分支调用 `build_presentation_payload`，按证据 `id` 合并 `title`、`summary`、`window`、`data_status`、`targets`，原 `tool`、`status`、`cited`、`versions` 字段保持不变。
 
 ```python
 bundle = build_presentation_payload(orch_result, question=message, requested_window=requested_window)

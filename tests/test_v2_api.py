@@ -62,6 +62,75 @@ class TestApi(unittest.TestCase):
         self.assertEqual(r["data"]["answer_validation"]["violations"], [])
         self.assertEqual(r["data"]["answer"], GOOD)
 
+    def test_success_attaches_presentation_and_readable_evidence(self):
+        def query(scenario: str, win_start: str, win_end: str):
+            return {
+                "reply": "AP-01 RSRP均值-90.7dBm",
+                "data_status": "ok",
+                "effective_window": {"start": win_start, "end": win_end},
+                "query_ref": {"scenario": scenario, "ap_id": "AP-01",
+                              "start_time": win_start, "end_time": win_end},
+                "sample_count": 183,
+                "metrics": {
+                    "rsrp": {"mean": -90.7, "unit": "dBm", "valid_count": 183, "sample_count": 183},
+                    "sinr": {"mean": 1.5, "unit": "dB", "valid_count": 183, "sample_count": 183},
+                },
+                "thresholds": {"rsrp": -100.0, "sinr": 5.0},
+                "weak_ratio": 0.0, "congestion_ratio": 0.0,
+            }
+
+        registry = ToolRegistry.from_mapping({name: query for name in TOOLS})
+        decisions = iter([
+            {"type": "tool_call", "tool": "query_kpi", "arguments": {}},
+            {"type": "final", "answer": "AP-01 RSRP均值-90.7dBm，依据 E001 。"},
+        ])
+        r = analyze(AnalysisRequest(**BASE), registry, lambda payload: next(decisions))
+        self.assertEqual(r["code"], 0)
+        data = r["data"]
+        self.assertIn("presentation", data)
+        self.assertEqual(data["presentation"]["verdict"]["target"], "AP-01")
+        self.assertIn("facts", data["presentation"])
+        self.assertIn("plans", data)
+        self.assertIn("plan_absent_reason", data)
+        self.assertIn("charts", data)
+        ev = data["evidence"][0]
+        self.assertEqual(ev["tool"], "query_kpi")
+        self.assertTrue(ev["cited"])
+        self.assertIn("title", ev)
+        self.assertIn("summary", ev)
+        self.assertIn("window", ev)
+        self.assertIn("targets", ev)
+        self.assertIn("versions", ev)
+        self.assertNotIn("reply", str(r))
+
+    def test_insufficient_data_branch_keeps_readable_evidence(self):
+        def query(scenario: str, win_start: str, win_end: str):
+            return {
+                "reply": "所选窗口没有可用采样",
+                "data_status": "no_data",
+                "range_notice": "数据覆盖校园场景，但所选窗口无采样",
+                "effective_window": {"start": win_start, "end": win_end},
+                "query_ref": {"scenario": scenario, "ap_id": "AP-01",
+                              "start_time": win_start, "end_time": win_end},
+            }
+
+        registry = ToolRegistry.from_mapping({name: query for name in TOOLS})
+        decisions = iter([
+            {"type": "tool_call", "tool": "query_kpi", "arguments": {}},
+            {"type": "final", "answer": "所选窗口没有可用采样。"},
+        ])
+        r = analyze(AnalysisRequest(**BASE), registry, lambda payload: next(decisions))
+        self.assertEqual(r["code"], 0)
+        data = r["data"]
+        self.assertEqual(r["message"], "数据不足")
+        self.assertEqual(data["presentation"]["verdict"]["status"], "insufficient_data")
+        self.assertEqual(data["plans"], [])
+        ev = data["evidence"][0]
+        self.assertEqual(ev["status"], "success")
+        self.assertIn("title", ev)
+        self.assertIn("summary", ev)
+        self.assertIn("data_status", ev)
+
     def test_reject(self):
         bad = GOOD.replace("-90.7", "999")
         r = self.execute(["tool:query_kpi", bad, bad])
