@@ -875,17 +875,10 @@
   :root[data-theme="dark"] * { scrollbar-color: var(--ain-scrollbar) transparent; }
   :root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: var(--ain-scrollbar); border-radius: 6px; }
 
-  /* ---- 首页首屏舞台：浅蓝渐变 → 夜蓝渐变，场景轻微压亮 ---- */
-  :root[data-theme="dark"] .hp-hero-panel {
-    background: linear-gradient(158deg, #20497e 0%, #1a3c68 34%, #142f52 56%, #10243c 76%, #0c1727 94%);
-  }
-  :root[data-theme="dark"] .hp-hero-panel::before {
-    background:
-      radial-gradient(720px 540px at 18% 44%, rgba(8, 22, 52, .55) 0%, rgba(8, 22, 52, .3) 54%, rgba(8, 22, 52, 0) 78%),
-      linear-gradient(96deg, rgba(6, 16, 38, .45) 0%, rgba(6, 16, 38, .16) 34%, rgba(6, 16, 38, 0) 52%);
-  }
-  :root[data-theme="dark"] .hp-hero-panel::after {
-    background: linear-gradient(185deg, rgba(4, 12, 26, 0) 40%, rgba(4, 12, 26, .55) 100%);
+  /* ---- 首页首屏舞台：浅色背景 → 夜间蓝黑渐变，场景轻微压亮 ---- */
+  :root[data-theme="dark"] .hp-hero::before {
+    background-image: radial-gradient(rgba(127, 178, 255, .18) 1px, transparent 1.3px);
+    opacity: .55;
   }
   :root[data-theme="dark"] .hp-hero-veil {
     background: linear-gradient(180deg, rgba(10, 18, 30, 0) 60%, rgba(10, 18, 30, .6) 86%, rgba(10, 18, 30, .94) 100%);
@@ -893,17 +886,18 @@
   :root[data-theme="dark"] .hp-hero::after {
     background: linear-gradient(180deg, rgba(10, 18, 30, 0) 0%, rgba(10, 18, 30, .55) 62%, #0a121e 100%);
   }
-  :root[data-theme="dark"] .hp-hero-sweep {
-    background: linear-gradient(102deg, transparent 38%, rgba(255, 255, 255, .16) 48%, transparent 58%);
-  }
   /* 场景本身是浅色 3D 插画：整体压亮，避免在夜色底上刺眼。 */
   :root[data-theme="dark"] .hp-hero-scene svg { filter: saturate(.9) brightness(.82); }
 
   /* 首屏底色与两处浅色渐变按钮：生成规则只换单色，渐变必须手写。 */
   :root[data-theme="dark"] .hp-hero {
     background:
-      radial-gradient(900px 620px at 92% 0%, rgba(80, 140, 230, .18) 0%, rgba(80, 140, 230, 0) 62%),
+      radial-gradient(820px 560px at 10% 36%, rgba(80, 140, 230, .16) 0%, rgba(80, 140, 230, 0) 68%),
+      radial-gradient(900px 640px at 88% -10%, rgba(80, 140, 230, .18) 0%, rgba(80, 140, 230, 0) 62%),
       linear-gradient(180deg, #0d1826 0%, #0b1521 60%, #0a121e 100%);
+  }
+  :root[data-theme="dark"] .hp-grad {
+    background-image: linear-gradient(96deg, #86B7FF 0%, #B5D8FF 58%, #7FD8F2 100%);
   }
   :root[data-theme="dark"] .hp-btn {
     color: #eaf2ff;

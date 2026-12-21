@@ -46,8 +46,11 @@
   min-height: 0;
   margin: 0;
   padding: 10px;
-  /* 桌面端右侧助手不提供内部滚动；内容已压缩在面板内，窄屏下随页面滚动。 */
-  overflow: hidden;
+  /* 桌面端助手卡片固定高度，内容超出时在卡片内部纵向滚动；窄屏下随页面滚动。 */
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   box-sizing: border-box;
   /* 用户要求：不要在多块内容之间留下大段空白。
      面板按固定间距从上往下紧凑排布，内容超出时在卡片内滚动。 */

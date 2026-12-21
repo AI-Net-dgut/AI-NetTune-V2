@@ -60,19 +60,19 @@ export default function HomePage() {
 
   return <main className="ain-home">
     <section className="hp-hero" aria-labelledby="home-title">
-      <div className="hp-hero-panel" aria-hidden="true" />
       <HomeScene scene={scene} fast={false} />
       <div className="hp-hero-veil" aria-hidden="true" />
-      <span className="hp-hero-sweep" aria-hidden="true" />
 
       <div className="hp-wrap hp-hero-inner">
         <div className="hp-hero-copy">
+          <p className="hp-hero-kicker" data-reveal style={delay(100)}>无线网络 · 智能分析</p>
           <h1 id="home-title" data-reveal style={delay(200)}>
             看见网络变化，<br />
             <span className="hp-grad">让每个判断有据可循。</span>
           </h1>
+          <p className="hp-hero-sub" data-reveal style={delay(330)}>观察网络，研判原因，比较预计效果。</p>
 
-          <div className="hp-hero-actions" data-reveal style={delay(390)}>
+          <div className="hp-hero-actions" data-reveal style={delay(450)}>
             <Link className="hp-btn" to="/workbench">
               进入网络工作台
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
