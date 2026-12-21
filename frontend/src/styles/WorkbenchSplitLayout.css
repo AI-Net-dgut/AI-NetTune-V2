@@ -46,8 +46,11 @@
   min-height: 0;
   margin: 0;
   padding: 10px;
-  /* 桌面端右侧助手不提供内部滚动；内容已压缩在面板内，窄屏下随页面滚动。 */
-  overflow: hidden;
+  /* 桌面端助手卡片固定高度，内容超出时在卡片内部纵向滚动；窄屏下随页面滚动。 */
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   box-sizing: border-box;
   /* 用户要求：不要在多块内容之间留下大段空白。
      面板按固定间距从上往下紧凑排布，内容超出时在卡片内滚动。 */
@@ -204,3 +207,39 @@
 .ain-app.ain-shell .ain-workbench .ain-ai-heading-title { min-width: 0; }
 .ain-app.ain-shell .ain-workbench .ain-ai-heading-actions { flex-wrap: wrap; margin-left: auto; max-width: 100%; }
 .ain-app.ain-shell .ain-workbench .ain-query-example { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+
+/* 工作台一屏模式：桌面宽屏下把页头、回放控制与双栏收进一个视口，
+   页面本身不再出现纵向滚动条；左侧数据区与右栏在各自容器内处理溢出。
+   窄屏或极矮视口仍回落到普通页面滚动，并保留页脚。 */
+@media (min-width: 1025px) and (min-height: 600px) {
+  .ain-app.ain-shell.is-workbench {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .ain-app.ain-shell.is-workbench > .ain-header { flex: 0 0 auto; }
+  .ain-app.ain-shell.is-workbench > .ain-workbench-host {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .ain-app.ain-shell.is-workbench > .ain-footer { display: none; }
+  .ain-app.ain-shell.is-workbench .ain-workbench {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    align-items: stretch;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding-block: 10px;
+    overflow: hidden;
+  }
+  .ain-app.ain-shell.is-workbench .ain-tabbed-workbench > .ain-workspace-results,
+  .ain-app.ain-shell.is-workbench .ain-workbench > .ain-ai-side {
+    height: auto;
+    max-height: none;
+    min-height: 0;
+    align-self: stretch;
+  }
+}

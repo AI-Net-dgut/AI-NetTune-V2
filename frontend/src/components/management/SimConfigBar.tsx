@@ -119,65 +119,66 @@ export default function SimConfigBar({ scenario, apIds, params, baseline, effect
 
   return <section className="ain-sim-config" aria-label="仿真配置生效">
     <div className="ain-sim-config-head">
-      <strong>闭环：应用至仿真网络</strong>
+      <strong>仿真网络配置</strong>
       {active
         ? <span className="ain-sim-config-badge is-active">生效中 · {active.id}</span>
         : <span className="ain-sim-config-badge">未应用</span>}
+      <div className="ain-sim-actions">
+        {active
+          ? <button type="button" className="ain-button" disabled={busy} onClick={doRollback}>{busy ? "处理中…" : "恢复原配置"}</button>
+          : confirming
+            ? <>
+              <button type="button" className="ain-button ain-primary" disabled={!canApply} onClick={doApply}>{busy ? "应用中…" : "确认应用"}</button>
+              <button type="button" className="ain-button" disabled={busy} onClick={() => setConfirming(false)}>取消</button>
+            </>
+            : <button type="button" className="ain-button" disabled={!canApply} onClick={() => setConfirming(true)}>应用到仿真网络</button>}
+      </div>
     </div>
-    {active
-      ? <p className="ain-sim-note">
-        {active.apIds.join("、")} · {Object.entries(active.params).map(([k, v]) => `${k} ${v}`).join(" · ")}
-        · 生效时刻 {active.effectiveFrom}；该时刻之后的<strong>网络 KPI</strong>按此配置计算，研判与趋势随之更新
-        （原始历史未被改写）。<strong>频谱预警仍基于原始频谱，本轮未模拟配置对频谱的影响。</strong>
-      </p>
-      : <p className="ain-sim-note">
-        应用后：{effectiveFrom ? `${effectiveFrom} 之后` : "指定时刻之后"}的<strong>网络 KPI</strong>按新参数偏移，
-        研判、趋势与热力图随之更新；<strong>频谱预警不随配置变化</strong>。可随时回滚。
-        {!apIds.length && " 当前未选中方案或无 AP，暂不可应用。"}
-      </p>}
+    <p className="ain-sim-note">
+      {active
+        ? `${active.apIds.join("、")} · 生效于 ${active.effectiveFrom}；仅影响生效后的网络 KPI，频谱预警保持不变。`
+        : "仅影响生效后的网络 KPI，频谱预警保持不变；可随时回滚。"}
+      {!apIds.length && " 当前未选中方案或无 AP，暂不可应用。"}
+    </p>
     {confirming && <p className="ain-sim-confirm">确认应用到 <strong>{apIds.join("、") || "（无 AP）"}</strong>？
       参数：{paramText || "（无）"}；生效时刻：<strong>{effectiveFrom}</strong>。应用后该时刻之后的数据会改变。</p>}
-    <div className="ain-sim-actions">
-      {active
-        ? <button type="button" className="ain-button" disabled={busy} onClick={doRollback}>{busy ? "处理中…" : "恢复原配置"}</button>
-        : confirming
-          ? <>
-            <button type="button" className="ain-button ain-primary" disabled={!canApply} onClick={doApply}>{busy ? "应用中…" : "确认应用"}</button>
-            <button type="button" className="ain-button" disabled={busy} onClick={() => setConfirming(false)}>取消</button>
-          </>
-          : <button type="button" className="ain-button" disabled={!canApply} onClick={() => setConfirming(true)}>应用到仿真网络</button>}
-    </div>
     {notice && <p className="ain-sim-ok" role="status">{notice}</p>}
     {error && <p className="ain-sim-error" role="alert">{error}</p>}
-    {/* 同一时段开/关配置的对比（闭环可观测性）：只有生效中且取到数据才显示。
-        外层容器负责居中与宽度上限；表格本体铺满容器，避免数据挤在左侧一小条里。 */}
-    {compare && <div className="ain-sim-compare-wrap">
-      <table className="ain-sim-compare">
-        <caption>同段对比（{compare.apId} · 生效后 10 分钟）</caption>
-        <thead><tr><th>指标</th><th>原始</th><th>生效后</th><th>变化</th></tr></thead>
-        <tbody>
-          {([["rsrp", "RSRP dBm"], ["sinr", "SINR dB"], ["prb_usage", "PRB %"], ["throughput", "吞吐 Mbps"]] as const).map(([key, label]) => {
-            const before = compare.before[key], after = compare.after[key], delta = compare.delta[key];
-            return <tr key={key}>
-              <th scope="row">{label}</th>
-              <td>{Number.isFinite(before) ? before.toFixed(2) : "—"}</td>
-              <td>{Number.isFinite(after) ? after.toFixed(2) : "—"}</td>
-              <td className={delta > 0 ? "is-up" : delta < 0 ? "is-down" : ""}>
-                {Number.isFinite(delta) ? `${delta > 0 ? "+" : ""}${delta.toFixed(2)}` : "—"}
-              </td>
-            </tr>;
-          })}
-        </tbody>
-      </table>
-    </div>}
-    {/* 版本历史（只读展示，切片 4 的零风险部分）：让人看到"这次改了什么、改过几次"，
-        不参与任何计算，接口失败也只是列表为空。 */}
-    <details className="ain-sim-history">
-      {/* 摘要必须带状态：否则"未应用"旁边出现"配置版本（1）"会让人以为配置还在生效。
-          历史里可能存在已回滚/被替代的版本，active 为空才是"当前无生效配置"。 */}
+    <details className="ain-sim-more">
       <summary>配置版本（{history.length || status?.versions || 0}{active ? " · 生效中" : " · 当前无生效"}）</summary>
+      {active
+        ? <p className="ain-sim-note">
+          {active.apIds.join("、")} · {Object.entries(active.params).map(([k, v]) => `${k} ${v}`).join(" · ")}
+          · 生效时刻 {active.effectiveFrom}；该时刻之后的<strong>网络 KPI</strong>按此配置计算，研判与趋势随之更新
+          （原始历史未被改写）。<strong>频谱预警仍基于原始频谱，本轮未模拟配置对频谱的影响。</strong>
+        </p>
+        : <p className="ain-sim-note">
+          应用后：{effectiveFrom ? `${effectiveFrom} 之后` : "指定时刻之后"}的<strong>网络 KPI</strong>按新参数偏移，
+          研判、趋势与热力图随之更新；<strong>频谱预警不随配置变化</strong>。可随时回滚。
+        </p>}
+      {/* 同一时段开/关配置的对比（闭环可观测性）：只有生效中且取到数据才显示。 */}
+      {compare && <div className="ain-sim-compare-wrap">
+        <table className="ain-sim-compare">
+          <caption>同段对比（{compare.apId} · 生效后 10 分钟）</caption>
+          <thead><tr><th>指标</th><th>原始</th><th>生效后</th><th>变化</th></tr></thead>
+          <tbody>
+            {([["rsrp", "RSRP dBm"], ["sinr", "SINR dB"], ["prb_usage", "PRB %"], ["throughput", "吞吐 Mbps"]] as const).map(([key, label]) => {
+              const before = compare.before[key], after = compare.after[key], delta = compare.delta[key];
+              return <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{Number.isFinite(before) ? before.toFixed(2) : "—"}</td>
+                <td>{Number.isFinite(after) ? after.toFixed(2) : "—"}</td>
+                <td className={delta > 0 ? "is-up" : delta < 0 ? "is-down" : ""}>
+                  {Number.isFinite(delta) ? `${delta > 0 ? "+" : ""}${delta.toFixed(2)}` : "—"}
+                </td>
+              </tr>;
+            })}
+          </tbody>
+        </table>
+      </div>}
+      <h5>配置版本</h5>
       {history.length
-        ? <ul>
+        ? <ul className="ain-sim-history-list">
           {history.slice(0, 6).map(item => (
             <li key={item.id}>
               <strong>{item.id}</strong>

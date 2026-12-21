@@ -48,7 +48,7 @@ export default function HistoryControls({ state, act, loading, config }: {
           onChange={event => changeRange(startProgress, Math.min(reached, Math.max(startProgress, Number(event.target.value))))} />
       </div>
       <div className="ain-history-range-bounds"><span>数据起点：{config.start}</span><span>已到达：{formatReplayTime(state.currentMs)}</span></div>
-      <p className="ain-history-range-help" id="ain-history-range-help">拖动左侧／上方滑块调开始，右侧／下方滑块调结束；可用Tab选中后按方向键精调。修改范围后重新提问；下方参考时长可快速重选开始时间。</p>
+      <p className="ain-history-range-help" id="ain-history-range-help">拖动左侧／上方滑块调开始，右侧／下方滑块调结束；修改范围后重新提问；下方参考时长可快速重选开始时间。</p>
       </div>}
   </section>;
 }

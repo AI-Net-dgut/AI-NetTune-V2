@@ -1,4 +1,7 @@
 import type { HistoryRecord } from './store';
+import type { Diagnosis, MetricKey, QueryScope } from '../types/backend';
+import type { GoalAssessment, PlanSubject } from '../types/plan';
+import { parseGoal, parseSubject } from '../services/userExperience';
 
 export const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -42,11 +45,16 @@ export function questionEntries(records: HistoryRecord[]): QuestionEntry[] {
   return [...groups.values()].sort((a, b) => text(b.record.createdAt).localeCompare(text(a.record.createdAt)));
 }
 
-export interface ParameterView { label: string; value: string }
+export interface ParameterView { label: string; name: string; objectId: string; current: string; value: string }
+export interface EffectMetricView {
+  key: MetricKey; metricLabel: string; objectId: string; label: string; unit: string;
+  before: string; after: string; beforeValue: number | null; afterValue: number | null;
+}
 export interface EffectView {
   id: string; time: string; label: string; summary: string; error: string;
   method: string; assumptions: string[]; limitations: string[];
-  parameters: ParameterView[]; metrics: { label: string; before: string; after: string; unit: string }[];
+  parameters: ParameterView[]; metrics: EffectMetricView[];
+  goal?: GoalAssessment; scope?: QueryScope; subject?: PlanSubject;
 }
 export interface EvaluationView {
   id: string; recordIds: string[]; time: string;
@@ -57,20 +65,43 @@ export interface EvaluationView {
 export interface PlanView {
   id: string; name: string; description: string; source: 'system';
   evaluations: EvaluationView[];
+  goals: MetricKey[];
   tasks: string[]; conditions: string[]; tradeoffs: string[];
 }
 const metricLabels: Record<string, [string, string]> = {
   rsrpDbm: ['RSRP', 'dBm'], sinrDb: ['SINR', 'dB'], throughputMbps: ['吞吐量', 'Mbps'],
-  resourceUtilizationPct: ['PRB占用率', '%'], packetLossPct: ['丢包率', '%'], latencyMs: ['时延', 'ms'],
+  resourceUtilizationPct: ['PRB 占用率', '%'], packetLossPct: ['丢包率', '%'], latencyMs: ['时延', 'ms'],
   retransmissions: ['重传次数', '次'], demandMbps: ['业务需求', 'Mbps'],
 };
+function formatParameter(p: Record<string, unknown>, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (text(p.type) === 'enum') {
+    const option = array(p.options).map(object).find(item => text(item.value) === String(value));
+    if (option) return text(option.label) || text(option.value);
+  }
+  const raw = typeof value === 'number' ? String(value) : text(value);
+  const formatted = text(p.type) === 'number' && raw.trim() !== '' && Number.isFinite(Number(raw)) ? String(Number(raw)) : raw;
+  return `${formatted} ${text(p.unit)}`.trim();
+}
 function parameters(plan: Record<string, unknown>, values?: unknown): ParameterView[] {
   const saved = object(values);
   return array(plan.parameters).map(raw => {
     const p = object(raw); const value = saved[text(p.id)] ?? p.suggestedValue;
-    const formatted = p.type === 'number' && text(value).trim() && Number.isFinite(Number(value)) ? String(Number(value)) : text(value);
-    return { label: [text(p.objectId), text(p.label) || text(p.key)].filter(Boolean).join(' · ') || '参数', value: `${formatted || '未提供'} ${text(p.unit)}`.trim() };
+    const name = text(p.label) || text(p.key) || '参数';
+    const objectId = text(p.objectId);
+    return {
+      label: [objectId, name].filter(Boolean).join(' · ') || '参数',
+      name,
+      objectId,
+      current: formatParameter(p, p.currentValue),
+      value: formatParameter(p, value),
+    };
   });
+}
+function effectScope(raw: unknown): QueryScope | undefined {
+  const scope = object(raw);
+  const scenario = text(scope.scenario), start = text(scope.start), end = text(scope.end);
+  return scenario && start && end ? { scenario, start, end } : undefined;
 }
 function effect(raw: unknown, item: HistoryRecord, plan: Record<string, unknown>, values: unknown, initial = false): EffectView | null {
   const r = object(raw), p = object(item.payload);
@@ -83,9 +114,19 @@ function effect(raw: unknown, item: HistoryRecord, plan: Record<string, unknown>
     method: text(r.method), assumptions: array(r.assumptions).map(text).filter(Boolean), limitations: array(r.limitations).map(text).filter(Boolean),
     parameters: parameters(plan, values ?? r.parameterValues),
     metrics: array(r.metrics).map(rawMetric => {
-      const m = object(rawMetric), key = text(m.key), meta = metricLabels[key];
-      return { label: [text(m.objectId), meta?.[0] || key || '指标'].filter(Boolean).join(' · '), unit: meta?.[1] || '', before: text(m.before) || '—', after: text(m.after) || '—' };
+      const m = object(rawMetric), key = text(m.key) as MetricKey, meta = metricLabels[key];
+      const beforeValue = typeof m.before === 'number' && Number.isFinite(m.before) ? m.before : null;
+      const afterValue = typeof m.after === 'number' && Number.isFinite(m.after) ? m.after : null;
+      const metricLabel = meta?.[0] || key || '指标';
+      return {
+        key, metricLabel, objectId: text(m.objectId),
+        label: [text(m.objectId), metricLabel].filter(Boolean).join(' · '),
+        unit: meta?.[1] || '', before: text(m.before) || '—', after: text(m.after) || '—', beforeValue, afterValue,
+      };
     }),
+    goal: parseGoal(r.goalAssessment),
+    scope: effectScope(r.scope),
+    subject: parseSubject(r.subject),
   };
 }
 // 按参数名和值做多重集比较，兼容旧快照的参数顺序及重名参数。
@@ -96,8 +137,19 @@ function sameParameters(a: ParameterView[], b: ParameterView[]) {
 function sameEffect(a: EffectView | null, b: EffectView | null) {
   if (!a || !b) return a === b;
   return sameParameters(a.parameters, b.parameters)
-    && JSON.stringify([a.summary, a.error, a.metrics, a.method, a.assumptions, a.limitations])
-      === JSON.stringify([b.summary, b.error, b.metrics, b.method, b.assumptions, b.limitations]);
+    && JSON.stringify([a.goal, a.scope, a.subject, a.summary, a.error, a.metrics, a.method, a.assumptions, a.limitations])
+      === JSON.stringify([b.goal, b.scope, b.subject, b.summary, b.error, b.metrics, b.method, b.assumptions, b.limitations]);
+}
+function savedDiagnosis(raw: unknown): Diagnosis | null {
+  const d = object(raw);
+  if (!["anomaly", "normal", "empty"].includes(text(d.state))) return null;
+  const arrays = ["evidence", "affectedAps", "performanceHints", "anomalySpans", "candidates", "apCandidates", "comparison", "alarms"];
+  if (!arrays.every(key => Array.isArray(d[key]))) return null;
+  if (typeof d.suggestion !== "string") return null;
+  const focus = object(d.answerFocus);
+  if (d.answerFocus !== undefined && d.answerFocus !== null
+    && (!Array.isArray(focus.targetAps) || !Array.isArray(focus.observedAps) || !Array.isArray(focus.sections))) return null;
+  return d as unknown as Diagnosis;
 }
 function evaluationState(item: HistoryRecord, result: EffectView | null): EvaluationView['state'] {
   if (result?.error || item.status === 'failed') return 'failed';
@@ -113,7 +165,7 @@ export function recordContent(entry: QuestionEntry) {
     const e = object(raw); return `${text(e.metric)} ${text(e.value)}${text(e.threshold) ? `（阈值 ${text(e.threshold)}）` : ''}`;
   }).filter(v => v.trim());
   if (evidence.length) parts.push(`判断依据：${evidence.join('；')}`);
-  const reply = text(response.reply) || text(p.reply) || parts.join('\n\n');
+  const reply = text(response.reply) || text(p.reply) || parts.join('\n\n') || text(p.summary);
   const plans = new Map<string, PlanView>();
   const initialActions = new Set(['选择方案', '生成预测处置方案', '选择预测方案']);
   const inputTime = (item: HistoryRecord) => text(object(item.payload).inputAt) || text(item.createdAt);
@@ -136,6 +188,7 @@ export function recordContent(entry: QuestionEntry) {
     const id = text(snapshot.id) || text(snapshot.name) || fallback;
     if (!plans.has(id)) {
       const plan: PlanView = { id, name: text(snapshot.name) || '处理方案', description: text(snapshot.description), source: 'system', evaluations: [],
+        goals: array(snapshot.goals).map(text).filter(Boolean) as MetricKey[],
         tasks: array(snapshot.tasks).map(text).filter(Boolean), conditions: array(snapshot.conditions).map(text).filter(Boolean), tradeoffs: array(snapshot.tradeoffs).map(text).filter(Boolean) };
       plans.set(id, plan);
       addSuggested(plan, snapshot, item);
@@ -155,6 +208,7 @@ export function recordContent(entry: QuestionEntry) {
     for (const key of ['tasks', 'conditions', 'tradeoffs'] as const) {
       if (Array.isArray(snapshot[key])) plan[key] = array(snapshot[key]).map(text).filter(Boolean);
     }
+    if (Array.isArray(snapshot.goals)) plan.goals = array(snapshot.goals).map(text).filter(Boolean) as MetricKey[];
     if (item.kind === 'parameters' && initialActions.has(text(payload.action))) {
       addSuggested(plan, snapshot, item);
       if (sameParameters(parameters(snapshot, payload.values), parameters(snapshot))
@@ -191,6 +245,7 @@ export function recordContent(entry: QuestionEntry) {
   }
   for (const plan of plans.values()) plan.evaluations.sort((a, b) => a.time.localeCompare(b.time));
   return { reply, suggestion: text(d.suggestion), error: text(p.error), plans: [...plans.values()],
+    diagnosis: savedDiagnosis(d),
     future: object(object(p.handoff).targetWindow ?? object(p.handoff).forecast), malformed: !Object.keys(p).length };
 }
 export function searchable(entry: QuestionEntry): string {

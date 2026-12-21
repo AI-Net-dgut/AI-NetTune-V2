@@ -3,8 +3,12 @@ import { fetchForecastPlans, simulatePlan } from "../services/backend";
 import { record } from "../history/store";
 import type { SimulationResult, TreatmentPlan } from "../types/plan";
 import { ReplyText } from "../chat/DiagnosisAnswer";
-import { METRIC_META } from "../types/backend";
 import type { ForecastHandoff } from "./types";
+import PlanEffects from "../components/management/PlanEffects";
+import {
+  EvaluationBasis, PlanConclusion, PlanOriginNote, PlanParameterEditor, PlanParameterTable, PlanSection, PlanSwitcher,
+} from "../components/management/PlanDetail";
+import { initialParameterValues, usesSuggestedValues } from "../components/management/planWorkspace";
 
 /**
  * 预测风险 → 处置方案（审计第 6 条 / 10-29 审计第 1、2、6 项）。
@@ -41,6 +45,9 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
   const [selectedId, setSelectedId] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [sim, setSim] = useState<SimState>(EMPTY_SIM);
+  const [editing, setEditing] = useState(false);
+  const [basisOpen, setBasisOpen] = useState(false);
+  const basisRef = useRef<HTMLElement>(null);
   // 每次发起评估或修改输入都自增；响应回来时代号不一致即丢弃
   const simSeq = useRef(0);
 
@@ -86,6 +93,8 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
     const seq = ++loadSeq.current;
     pendingArchive.current = null;               // 换轮次/换风险：丢弃旧的待归档项
     setState({ pending: true, payload: null, error: "" });
+    setEditing(false);
+    setBasisOpen(false);
     invalidate();
     try {
       const payload = await fetchForecastPlans({
@@ -98,7 +107,7 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
       const first = payload.plans[0];
       if (first) {
         setSelectedId(first.id);
-        setValues(Object.fromEntries(first.parameters.map(p => [p.id, String(p.suggestedValue ?? "")])));
+        setValues(initialParameterValues(first));
         // 用 ref 读 parentId：请求飞行途中到达也能归档；
         // 仍为空才暂存，等 effect 补。
         const pid = parentIdRef.current;
@@ -146,12 +155,14 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
 
   const choose = (plan: TreatmentPlan) => {
     setSelectedId(plan.id);
-    setValues(Object.fromEntries(plan.parameters.map(p => [p.id, String(p.suggestedValue ?? "")])));
+    setValues(initialParameterValues(plan));
+    setEditing(false);
+    setBasisOpen(false);
     invalidate();
-    if (state.payload) archivePlan(plan, state.payload, { values: Object.fromEntries(plan.parameters.map(p => [p.id, String(p.suggestedValue ?? "")])), action: "选择预测方案" });
+    if (state.payload) archivePlan(plan, state.payload, { values: initialParameterValues(plan), action: "选择预测方案" });
   };
 
-  const selected: TreatmentPlan | undefined = state.payload?.plans.find(p => p.id === selectedId);
+  const selected: TreatmentPlan | undefined = state.payload?.plans.find(plan => plan.id === selectedId) ?? state.payload?.plans[0];
   const runSim = async () => {
     if (!selected || !state.payload?.basisWindow) return;
     const seq = ++simSeq.current;
@@ -161,10 +172,10 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
     setSim({ pending: true, result: null, forPlanId: planId, inputValues, error: "" });
     try {
       const scope = { scenario: result.scenario, start: state.payload.basisWindow.start, end: state.payload.basisWindow.end };
-      const r = await simulatePlan(scope, selected, inputValues, selected.objectIds[0] ?? "");
+      const simulated = await simulatePlan(scope, selected, inputValues, selected.objectIds[0] ?? "");
       if (seq !== simSeq.current) return;       // 期间改过参数/换过方案 → 丢弃旧响应
-      setSim({ pending: false, result: r, forPlanId: planId, inputValues, error: "" });
-      if (r) archivePlan(selected, state.payload, { values: inputValues, sim: r, action: "预测方案仿真" });
+      setSim({ pending: false, result: simulated, forPlanId: planId, inputValues, error: "" });
+      if (simulated) archivePlan(selected, state.payload, { values: inputValues, sim: simulated, action: "预测方案仿真" });
     } catch (reason) {
       if (seq !== simSeq.current) return;
       const text = reason instanceof Error ? reason.message : "仿真失败";
@@ -177,92 +188,153 @@ export default function ForecastPlans({ handoff, parentId }: { handoff: Forecast
   const resultIsCurrent = Boolean(sim.result) && sim.forPlanId === selectedId && sameValues(sim.inputValues, values);
   // 后端为**建议参数**已经算过一份默认效果：参数没改时直接显示它，
   // 不必等用户点"评估"（清单第 4 点：已有的默认结果不该被藏起来）。
-  const suggestedValues = selected
-    ? Object.fromEntries(selected.parameters.map(p => [p.id, String(p.suggestedValue ?? "")])) : {};
+  const suggestedValues = selected ? initialParameterValues(selected) : {};
   const defaultEffect = selected?.simulation && sameValues(suggestedValues, values) ? selected.simulation : null;
   const shown = resultIsCurrent ? sim.result : defaultEffect;
-  const shownIsDefault = !resultIsCurrent && Boolean(defaultEffect);
+  const displayed = sim.error ? null : shown?.status === "completed" ? shown : null;
   const baseline = state.payload?.basisWindow;
+  const usesSuggested = Boolean(selected && usesSuggestedValues(selected, values));
+  const resultLabel = displayed ? (usesSuggested ? "建议参数" : "本次参数") : undefined;
+  const basisCount = (displayed?.limitations.length ?? 0) + (selected?.tradeoffs.length ?? 0);
+  const hasParameters = Boolean(selected?.parameters.length);
+  const editable = selected?.parameters.some(parameter => parameter.editable) ?? false;
+  const basisScope = baseline ? { scenario: result.scenario, ...baseline } : null;
+  const conclusionText = displayed
+    ? undefined
+    : sim.pending
+      ? "正在评估当前参数…"
+      : sim.error
+        ? "本次评估未成功，暂无结论。"
+        : shown?.status === "failed"
+          ? "本次评估未成功，暂无结论。"
+          : shown?.status === "unsupported"
+            ? "该方案暂不支持效果评估。"
+            : hasParameters
+              ? usesSuggested ? "尚无评估结果，完成参数评估后生成结论。" : "参数已调整，评估后生成结论。"
+              : "该方案未提供可评估的配置参数。";
+  const effectState = displayed
+    ? null
+    : sim.pending
+      ? { tone: "info", title: "正在评估当前参数…", detail: "结果返回后，这里会显示指标、趋势或覆盖对比。" }
+      : sim.error
+        ? { tone: "error", title: "本次评估未成功", detail: sim.error }
+        : shown?.status === "failed"
+          ? { tone: "error", title: "本次评估未成功", detail: shown.summary || "请调整参数后重试。" }
+          : shown?.status === "unsupported"
+            ? { tone: "info", title: "该方案暂不支持效果评估", detail: shown.summary || "当前仅展示方案说明与适用条件。" }
+            : sim.result && !resultIsCurrent
+              ? { tone: "info", title: "参数已变更，需重新评估", detail: "请按当前参数重新评估，以刷新效果对比。" }
+              : !usesSuggested && hasParameters
+                ? { tone: "info", title: "参数已调整，待重新评估", detail: "请按当前参数评估；评估前不展示其他参数的效果。" }
+                : { tone: "info", title: "尚无评估结果", detail: hasParameters ? "点击参数区的「评估当前参数」后生成指标对比。" : "该方案未提供可重新评估的配置参数。" };
+  const planSubject = selected?.subject ?? displayed?.subject;
+  const objectText = planSubject?.type === "user"
+    ? `分析对象：用户 ${planSubject.id}${planSubject.primaryAp ? ` · 主服务 AP ${planSubject.primaryAp}` : ""}`
+    : selected?.objectIds.length ? `对象：${selected.objectIds.join("、")}` : "";
+  const changeParameter = (id: string, value: string) => {
+    setValues(previous => ({ ...previous, [id]: value }));
+    invalidate();
+  };
+  const restoreSuggested = () => {
+    if (!selected) return;
+    setValues(initialParameterValues(selected));
+    invalidate();
+  };
+  const openBasis = () => {
+    setBasisOpen(true);
+    requestAnimationFrame(() => basisRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  };
 
   return <section className="ain-forecast-plans" aria-label="预测风险处置方案">
-    <header><strong>处理方案与评估</strong><span>{result.alerts.find(a => a.id === alertId)?.target ?? "整体预测"} · 预测风险</span></header>
     {!state.payload && !state.pending && !state.error &&
       <button type="button" className="ain-button" onClick={() => void load()}>加载建议方案</button>}
-    {state.pending && <p role="status">正在加载本次风险的建议方案…</p>}
-    {state.error && <div role="alert"><p>{state.error}</p>
-      <button type="button" onClick={() => void load()}>重试加载方案</button></div>}
+    {state.pending && <p role="status" className="ain-plan-note">正在加载本次风险的建议方案…</p>}
+    {state.error && <div role="alert" className="ain-plan-error"><p>{state.error}</p>
+      <button type="button" className="ain-button" onClick={() => void load()}>重试加载方案</button></div>}
     {state.payload && <>
       {state.payload.message && <p className="ain-forecast-brief-note" role="status">{state.payload.message}</p>}
-      {state.payload.plans.length > 0 && <>
-        <h4>建议方案 <small>系统模板 · 可调整参数</small></h4>
-        <ul className="ain-forecast-plans-list">
-          {state.payload.plans.map(p => <li key={p.id}>
-            <label className={p.id === selectedId ? "is-selected" : ""}>
-              <input type="radio" name={`forecast-plan-${result.id}`} checked={p.id === selectedId}
-                onChange={() => choose(p)} />
-              <span><strong>{p.name}</strong>{p.description && <small>{p.description}</small>}</span>
-            </label>
-          </li>)}
-        </ul>
-        {selected && <div className="ain-forecast-plans-params">
-          <h4>配置参数 <small>默认工参模板，非实测配置</small></h4>
-          <div className="ain-forecast-param-grid">
-            {selected.parameters.map(p => <label key={p.id}>
-              <span>{p.label}{p.unit ? `（${p.unit}）` : ""}</span>
-              {p.type === "enum" && p.options?.length
-                ? <select value={values[p.id] ?? ""} onChange={e => { setValues(v => ({ ...v, [p.id]: e.target.value })); invalidate(); }}>
-                  {p.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-                : <input value={values[p.id] ?? ""} onChange={e => { setValues(v => ({ ...v, [p.id]: e.target.value })); invalidate(); }} />}
-              <small>模板 {String(p.currentValue ?? "—")} · 建议 {String(p.suggestedValue ?? "—")}</small>
-            </label>)}
-          </div>
-          <div className="ain-forecast-evaluate-row">
-            <button type="button" className="ain-button" disabled={sim.pending || !baseline} onClick={() => void runSim()}>
-              {sim.pending ? "正在评估…" : "评估当前参数"}
-            </button>
-            <span>基于历史窗口估算，不执行网络配置。</span>
-          </div>
-          {!baseline && <p role="alert">缺少评估基准窗口，暂不能重新评估。</p>}
-        </div>}
-        {sim.error && <p role="alert">评估失败：{sim.error}</p>}
-        {sim.result && !resultIsCurrent && <p className="ain-forecast-brief-note" role="status">
-          参数已变更，请重新评估；原结果保留在分析记录中。
-        </p>}
-        {shown && <div className="ain-forecast-plans-sim">
-          <h4>预计效果 <small>{shownIsDefault ? "建议参数" : "本次参数"} · 历史窗口评估</small></h4>
-          {shown.status !== "completed" && <p role="status">{shown.status === "failed" ? "本次评估未成功" : "本方案暂不支持效果评估"}：{shown.summary}</p>}
-          {shown.metrics.length > 0 ? <div className="ain-forecast-metrics-scroll"><table className="ain-forecast-metrics">
-            <thead><tr><th scope="col">指标 / 对象</th><th scope="col">原配置</th><th scope="col">方案预计</th><th scope="col">变化</th></tr></thead>
-            <tbody>{shown.metrics.map(m => {
-              const meta = METRIC_META[m.key] ?? { label: String(m.key), unit: "" };
-              const delta = m.before !== null && m.after !== null ? Number((m.after - m.before).toFixed(2)) : null;
-              const deltaUnit = meta.unit === "dBm" ? "dB" : meta.unit;
-              return <tr key={`${m.key}-${m.objectId}`}>
-                <th scope="row">{meta.label}<small>{m.objectId}</small></th>
-                <td>{m.before ?? "—"}{m.before !== null && <small>{meta.unit}</small>}</td>
-                <td>{m.after ?? "—"}{m.after !== null && <small>{meta.unit}</small>}</td>
-                <td>{delta === null ? "—" : `${delta > 0 ? "+" : ""}${delta}`}<small>{delta !== null ? deltaUnit : ""}</small></td>
-              </tr>;
-            })}</tbody>
-          </table></div> : <p className="ain-forecast-brief-note">本次未返回可对比的指标。</p>}
-        </div>}
-        {selected && <details className="ain-forecast-details">
-          <summary>评估依据与适用条件</summary>
-          <p>实测参考窗口：{baseline ? `${baseline.start} — ${baseline.end}（北京时间）` : "未提供"}。此处为历史窗口的方案效果估算，不代表未来实测结果。</p>
-          {state.payload.disclaimer && <ReplyText text={state.payload.disclaimer} />}
-          {shown?.summary && <p>{shown.summary}</p>}
-          {shown?.method && <p>方法：{shown.method}</p>}
-          {shown?.assumptions?.length ? <p>假设：{shown.assumptions.join("；")}</p> : null}
-          {shown?.limitations?.length ? <p>限制：{shown.limitations.join("；")}</p> : null}
-          {selected.tasks.length > 0 && <p>人工检查：{selected.tasks.join("；")}</p>}
-          {selected.conditions.length > 0 && <p>适用条件：{selected.conditions.join("；")}</p>}
-          {selected.tradeoffs.length > 0 && <p>权衡：{selected.tradeoffs.join("；")}</p>}
-        </details>}
+      {state.payload.plans.length === 0 && <>
+        <div className="ain-plan-state" role="status">
+          <strong>本次未生成建议方案</strong>
+          <p>{state.payload.disclaimer ? "方案说明见下方。" : "系统没有返回可执行的预防方案。"}</p>
+        </div>
+        {state.payload.disclaimer && <PlanOriginNote title="方案说明"><ReplyText text={state.payload.disclaimer} /></PlanOriginNote>}
       </>}
-      {!state.payload.plans.length && state.payload.disclaimer && <details className="ain-forecast-details">
-        <summary>方案说明</summary><ReplyText text={state.payload.disclaimer} />
-      </details>}
+      {state.payload.plans.length > 0 && <>
+        {selected && <>
+          <header className="ain-plan-detail-head">
+            <div className="ain-plan-detail-title">
+              <h3>{selected.name}<span className="ain-plan-estimate" title="基于历史窗口的仿真估算，不代表未来实测；不会执行网络配置。">历史窗口估算</span></h3>
+              {objectText && <p className="ain-plan-object-note">{objectText}</p>}
+            </div>
+          </header>
+          {state.payload.plans.length > 1 && <div className="ain-plan-switch-block">
+            <div className="ain-plan-switch-label"><span>切换方案</span><span>{state.payload.plans.length} 个方案</span></div>
+            <PlanSwitcher plans={state.payload.plans} selectedId={selected.id} onSelect={choose} />
+          </div>}
+          <div className="ain-plan-sections">
+            <PlanSection id="ain-forecast-conclusion" index="01" title="方案结论" className="is-conclusion">
+              <PlanConclusion plan={selected} result={displayed} resultLabel={resultLabel} stateText={conclusionText}
+                basisCount={basisCount} onShowBasis={openBasis} />
+            </PlanSection>
+            <PlanSection id="ain-forecast-parameters" index="02" title="参数变更"
+              aside={hasParameters ? <>
+                <span>{selected.parameters.length} 项参数</span>
+                <span className="ain-plan-result-tag">{usesSuggested ? "建议值" : "已调整"}</span>
+              </> : undefined}>
+              <p className="ain-plan-action-summary">{selected.description || "后端未提供方案说明"}</p>
+              <p className="ain-plan-forecast-note">系统模板参数，非实测配置。</p>
+              {hasParameters
+                ? (editing
+                  ? <PlanParameterEditor plan={selected} values={values} disabled={sim.pending} onChange={changeParameter} />
+                  : <PlanParameterTable plan={selected} values={values} />)
+                : <p className="ain-plan-note">{selected.tasks.length ? "该方案没有可编辑参数；执行内容见下方人工操作。" : "后端未提供具体配置参数。"}</p>}
+              {selected.tasks.length > 0 && <div className="ain-plan-tasks">
+                <strong>需要人工处理</strong>
+                <p>下列内容无法通过参数编辑完成：</p>
+                <ul>{selected.tasks.map((task, index) => <li key={index}>{task}</li>)}</ul>
+              </div>}
+              <div className="ain-plan-actions">
+                {editable && <button type="button" className="ain-button" disabled={sim.pending}
+                  aria-expanded={editing} aria-controls={editing ? "ain-plan-parameter-editor" : undefined} onClick={() => setEditing(open => !open)}>
+                  {editing ? "收起参数" : "调整参数"}
+                </button>}
+                {editing && <button type="button" className="ain-button" disabled={sim.pending} onClick={restoreSuggested}>恢复建议值</button>}
+                {hasParameters && <button type="button" className="ain-button ain-primary" disabled={sim.pending || !baseline}
+                  title={!baseline ? "缺少评估基准窗口" : "基于历史窗口估算，不执行网络配置"} onClick={() => void runSim()}>
+                  {sim.pending ? "正在评估…" : displayed ? "重新评估" : "评估当前参数"}
+                </button>}
+              </div>
+              {!baseline && <p className="ain-plan-warning" role="alert">缺少评估基准窗口，暂不能重新评估。</p>}
+            </PlanSection>
+            <PlanSection id="ain-forecast-effects" index="03" title="效果对比"
+              aside={displayed ? <span>{displayed.metrics.length} 项指标</span> : undefined}>
+              {displayed
+                ? <>
+                  {sim.pending && <p className="ain-plan-note" role="status">正在重新评估，以下暂为上次结果。</p>}
+                  <PlanEffects key={displayed.id} result={displayed} />
+                </>
+                : effectState && <div className="ain-plan-state" data-plan-tone={effectState.tone} role={effectState.tone === "error" ? "alert" : "status"}>
+                  <strong>{effectState.title}</strong><p>{effectState.detail}</p>
+                </div>}
+            </PlanSection>
+            <PlanSection id="ain-forecast-basis" index="04" title="依据与限制" className="is-basis" sectionRef={basisRef}
+              aside={<>
+                <span>{basisCount > 0 ? `${basisCount} 项限制/代价` : "方法、假设与条件"}</span>
+                <button type="button" className="ain-plan-toggle" aria-expanded={basisOpen} aria-controls="ain-forecast-basis-body"
+                  onClick={() => setBasisOpen(open => !open)}>{basisOpen ? "收起" : "展开"}</button>
+              </>}>
+              <div id="ain-forecast-basis-body" hidden={!basisOpen}>
+                <EvaluationBasis result={displayed} plan={selected} scope={displayed?.scope ?? basisScope} />
+                {(state.payload.disclaimer || displayed?.summary) && <PlanOriginNote title="方案说明与评估依据原文">
+                  {state.payload.disclaimer && <ReplyText text={state.payload.disclaimer} />}
+                  {displayed?.summary && <p>{displayed.summary}</p>}
+                </PlanOriginNote>}
+              </div>
+            </PlanSection>
+          </div>
+        </>}
+      </>}
     </>}
   </section>;
 }

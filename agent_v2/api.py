@@ -46,6 +46,39 @@ class AnalysisRequest(BaseModel):
         return self
 
 
+def _public_trace(result):
+    """从已登记的证据生成步骤摘要，避免原始工具输出和参数进入接口。"""
+    steps = []
+    bindings = {}
+    for row in result["evidence"]:
+        eid = row["evidence_id"]
+        steps.append({"step": row["step"], "tool": row["tool_name"],
+                      "status": row["status"], "evidence_id": eid})
+        if row["tool_name"] == "run_registered_test" and row["status"] == "success":
+            data = row.get("data")
+            h = data.get("hypothesis") if isinstance(data, dict) else None
+            if isinstance(h, dict) and h.get("hypothesis_id"):
+                bindings[eid] = h["hypothesis_id"]
+
+    hypotheses = []
+    for h in result["hypotheses"]:
+        item = {key: h.get(key) for key in (
+            "hypothesis_id", "test_id", "test_name", "status", "verifiable",
+            "supersedes_id", "superseded_by")}
+        item["statement"] = str(h.get("statement") or "")[:300]
+        eid = h.get("evidence_id")
+        item["evidence_id"] = eid if eid in bindings and bindings[eid] == h["hypothesis_id"] else None
+        hypotheses.append(item)
+
+    counts = result["hypothesis_summary"]
+    return {
+        "steps": steps,
+        "initial_violations": list(result["initial_violations"]) if result["retry_count"] else [],
+        "hypotheses": hypotheses,
+        "hypothesis_summary": {k: counts[k] for k in ("total", "by_status", "external_suggestions")},
+    }
+
+
 def analyze(req, registry, planner):
     context = dict(scenario=req.scenario, win_start=req.window_start, win_end=req.window_end)
 
@@ -53,9 +86,12 @@ def analyze(req, registry, planner):
         decision = planner(payload)
         if isinstance(decision, dict) and decision.get("type") == "tool_call":
             args = decision.get("arguments", {})
-            if isinstance(args, dict):
-                # 页面选定的场景、起止时间固定，不允许模型自行扩大窗口。
-                decision = {**decision, "arguments": {**args, **context}}
+            name = decision.get("tool")
+            if isinstance(args, dict) and isinstance(name, str) and name in TOOLS and registry.has_tool(name):
+                # 仅对工具声明的参数应用页面约束。模型自行传入的未知字段仍由执行器拒绝。
+                accepted = {p.name for p in registry.get_spec(name).parameters}
+                scope = {key: value for key, value in context.items() if key in accepted}
+                decision = {**decision, "arguments": {**args, **scope}}
         return decision
 
     agent = DynamicOrchestrator(registry, scoped, allowed_tools=TOOLS,
@@ -86,7 +122,7 @@ def analyze(req, registry, planner):
             "message": msg, "data": {"status": status, "answer": result["answer"] if ok else None,
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
             "answer_validation": check, "evidence": evidence,
-            "versions": collect_version_info()}}
+            "versions": collect_version_info(), **_public_trace(result)}}
 
 
 @router.post("/api/v2/agent/chat", tags=["V2"])

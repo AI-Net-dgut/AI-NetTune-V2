@@ -6,6 +6,10 @@
 .ain-replay-clock small { font-size: 10px; font-weight: 400; margin-left: 6px; color: #71849a; }
 .ain-replay-status { font-size: 11px; color: #526e8c; border-radius: 5px; background: #eff5fc; padding: 3px 7px; }
 .ain-replay-status[data-playing='true'] { color: #167867; background: #eaf8f3; }
+.ain-app.ain-shell .ain-workbench .ain-replay-controls .ain-forecast-entry { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; min-height: 29px; border-color: #a8caef; background: #edf5ff; color: #1767ba; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.ain-app.ain-shell .ain-workbench .ain-replay-controls .ain-forecast-entry:hover:not(:disabled) { border-color: #6fa9e8; background: #e4f0ff; color: #1767ba; }
+.ain-forecast-entry-icon { width: 14px; height: 14px; flex: 0 0 auto; }
+.ain-forecast-entry-count { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ffe5bd; color: #8f5611; font-size: 10px; font-weight: 700; line-height: 1; }
 .ain-replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .ain-replay-actions .ain-button { padding: 5px 9px; min-height: 29px; font-size: 11px; }
 .ain-replay-actions label { display: inline-flex; align-items: center; gap: 5px; color: #526e8c; font-size: 11px; }

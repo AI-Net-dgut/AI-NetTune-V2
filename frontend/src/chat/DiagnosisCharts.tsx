@@ -154,12 +154,10 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
       {([['trend', '指标趋势'], ['coverage', '覆盖热力图'], ['connections', '连接关系'], ['comparison', '对象对比']] as const).map(([key, label]) =>
         <button key={key} className="ain-button" type="button" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}
     </div></div>
-    <p className="ain-ai-note">下面的数据图用于核查上方判断依据和候选原因；观察到的变化与分布不等于已确认根因。</p>
     {userSubject && <p className="ain-ai-result-scope" role="note">
       分析对象：{userSubject.id}{userSubject.apConstraint ? `，仅分析连接 ${userSubject.apConstraint} 的采样` : ''}。
       指标趋势来自该用户；覆盖图是同窗场景参考，连接图为最新采样服务关系，对比图为同窗对象参照。
     </p>}
-    <p className="ain-evidence-purpose">{view === "trend" ? "核查异常出现的时刻与变化趋势。" : view === "coverage" ? "定位弱信号集中区域，辅助核查覆盖原因。" : view === "connections" ? "核查用户与 AP 的服务关系；判断拥塞还需结合负载指标。" : "比较同一分析窗口中的用户或 AP，选中对象高亮。"}</p>
     <div className="ain-ai-chart-controls">
       {!usingTool && !(userSubject && view === "trend") && <label>对象<select value={target.kind === "all" ? "all" : `${target.kind}:${target.id}`}
         onChange={event => { const value = event.target.value; setTarget(value === "all" ? { kind: "all" } : { kind: value.startsWith("ap:") ? "ap" : "ue", id: value.slice(3) }); }}>
@@ -187,6 +185,6 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
         option={compareOption} height={Math.min(280, Math.max(180, visibleComparisons.length * 23 + 45))}
         onSelect={id => setTarget({ kind: compareKind, id })} /> : <p className="ain-ai-empty" role="status">当前比较对象暂无有效 {meta.label} 采样，请切换指标或范围。</p>}<p className="ain-ai-note">显示 {visibleComparisons.length}/{comparisons.length} 个对象，按指标{lowFirst ? "从低到高" : "从高到低"}排列并保留选中对象。吞吐量为采样均值；点击条形高亮。</p></>
       : <>{points.some(point => point.value !== null) ? <ChartPanel title={`${targetLabel(target)} · ${meta.label}趋势`} description={`${raw.length} 个采样时刻${points.length < raw.length ? `，压缩为 ${points.length} 个区间均值` : ""}${hasThreshold ? ` · 虚线：后端阈值 ${displayMetric(threshold)} ${meta.unit}` : ""}`}
-        option={option} height={190} /> : <p className="ain-ai-empty" role="status">{targetLabel(target)} 在当前范围暂无有效 {meta.label} 采样，请切换对象、指标或范围。</p>}<p className="ain-ai-note">{target.kind === "ue" ? "单用户采样值" : "每个时刻关联用户的采样均值"}；无记录保留缺口，吞吐量不是 AP 总吞吐量。曲线用于辅助核查，故障起止时间仍需后端明确。</p></>}
+        option={option} height={190} /> : <p className="ain-ai-empty" role="status">{targetLabel(target)} 在当前范围暂无有效 {meta.label} 采样，请切换对象、指标或范围。</p>}</>}
   </section>;
 }

@@ -5,21 +5,41 @@ const METRICS: Record<string, { label: string; unit: string }> = {
   rsrp: { label: "RSRP", unit: "dBm" },
   sinr: { label: "SINR", unit: "dB" },
   throughput: { label: "吞吐量", unit: "Mbps" },
-  prb_usage: { label: "PRB 占用率", unit: "" },
-  packet_loss: { label: "丢包率", unit: "" },
+  prb_usage: { label: "PRB 占用率", unit: "%" },
+  packet_loss: { label: "丢包率", unit: "%" },
+  sample_count: { label: "有效采样数", unit: "条" },
+  weak_coverage_ratio: { label: "弱覆盖采样占比", unit: "%" },
+  congestion_ratio: { label: "拥塞采样占比", unit: "%" },
+  sinr_low_share: { label: "低 SINR 采样占比", unit: "%" },
+  spectrum_low_share: { label: "低 SINR 采样占比", unit: "%" },
+  spectrum_power_bands: { label: "功率越阈频段数", unit: "个" },
+  spectrum_occupancy_bands: { label: "占用率越阈频段数", unit: "个" },
 };
 
 export function evidenceLabel(metric: string) {
   return METRICS[metric]?.label || metric || "未命名指标";
 }
 
-export function evidenceText(item: Diagnosis["evidence"][number]) {
-  const unit = METRICS[item.metric]?.unit;
-  const suffix = unit ? ` ${unit}` : "";
+export function evidenceUnit(metric: string) {
+  return METRICS[metric]?.unit || "";
+}
 
-  return `${evidenceLabel(item.metric)} ${displayMetric(
-    item.value,
-  )}${suffix} · 阈值 ${displayMetric(item.threshold)}${suffix}`;
+/** 后端占比证据以 0~1 的小数返回，展示时换算为百分数。 */
+export function evidenceIsRatio(metric: string) {
+  return ["weak_coverage_ratio", "congestion_ratio", "sinr_low_share", "spectrum_low_share"].includes(metric);
+}
+
+export function evidenceNumber(metric: string, value: number) {
+  return evidenceIsRatio(metric) ? value * 100 : value;
+}
+
+export function evidenceText(item: Diagnosis["evidence"][number]) {
+  const unit = evidenceUnit(item.metric);
+  const suffix = unit ? ` ${unit}` : "";
+  const value = evidenceNumber(item.metric, item.value);
+  const threshold = evidenceNumber(item.metric, item.threshold);
+
+  return `${evidenceLabel(item.metric)} ${displayMetric(value)}${suffix} · 阈值 ${displayMetric(threshold)}${suffix}`;
 }
 
 function sameCandidate(a: Candidate, b: Candidate) {

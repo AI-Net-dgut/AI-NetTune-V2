@@ -45,11 +45,12 @@ class DynamicOrchestrator:
         self.max_steps = max_steps
 
         registered = {spec.name for spec in registry.list_tools()}
-        # 默认排除聊天工具，防止模型反复调用自身。
+        # 未显式指定工具的兼容入口也只开放只读工具。
         self.allowed_tools = (
             set(allowed_tools)
             if allowed_tools is not None
-            else registered - {"chat", "tool_chat"}
+            else {name for name in registered if name not in {"chat", "tool_chat"}
+                  and registry.get_spec(name).access == "read"}
         )
         unknown = self.allowed_tools - registered
         if unknown:

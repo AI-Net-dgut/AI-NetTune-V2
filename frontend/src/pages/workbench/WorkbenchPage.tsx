@@ -332,6 +332,11 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     : forecastSummary.status === "error" ? 0
       : (forecastNoticeResult?.status === "ready" ? forecastNoticeResult.alerts.length : 0);
   const forecastEntryTime = forecastSummary.baseTime || forecastNoticeResult?.baseTime;
+  const forecastEntryDisabled = clock.viewMode === "history" || source.status !== "ready" || clock.locked
+    || query.pending || loading || (source.status === "ready" && !windowLoaded && !windowError);
+  const forecastEntryTitle = clock.viewMode === "history" ? "历史回顾期间不提供未来预测"
+    : source.status !== "ready" || clock.locked ? "当前暂不能查看未来预测"
+      : `查看频谱态势、未来风险及相关指标${forecastEntryTime ? `；最近预测基准：${forecastEntryTime}（北京时间），打开后更新` : "；尚未查询预测"}`;
   const forecastReviewKey = transferred ? `${contextKey}|${forecastTransfer!.revision}` : '';
   const forecastPending = Boolean(transferred && (forecastActivity.key !== forecastReviewKey || forecastActivity.pending));
 
@@ -447,7 +452,9 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       <p>主时钟支持暂停与继续，固定查看时刻研判原因与处理方案。</p></div>
       <span className="ain-source-badge">历史数据回放</span></div>
 
-    <ReplayControls state={clock} act={act} loading={loading} buffering={buffering} onReload={reloadSource} config={config} />
+    <ReplayControls state={clock} act={act} loading={loading} buffering={buffering} onReload={reloadSource} config={config}
+      forecast={{ label: forecastEntryLabel, count: forecastEntryCount, disabled: forecastEntryDisabled,
+        title: forecastEntryTitle, onOpen: () => forecast.open() }} />
 
     <section className="ain-workspace-results" aria-label="数据与分析工作区">
       <div className="ain-workspace-tabs" role="tablist" aria-label="工作区内容" onKeyDown={event => {
@@ -507,7 +514,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         {!data.metrics.length && <p className="ain-load-state" role="status">当前查看窗口尚无采样，可返回当前或查看已经到达的历史时段。</p>}
         <DataObservation key={contextKey} data={data} spatial={visibleSpatial.data} pending={visibleSpatial.loading}
           error={visibleSpatial.error} onRetry={visibleSpatial.retry} onFocusedAP={id => setFocus({ contextKey, id })}
-          spatialNotice={clock.viewMode === "live" ? "实时跟随展示最新采样；固定查看时刻后加载对应窗口的空间估计。" : ""} />
+          spatialNotice={clock.viewMode === "live" ? "实时跟随展示最新采样；固定查看时刻后可使用覆盖估算和估计可信度。" : ""} />
       </>}
     </section>
         <section id="ain-panel-diagnosis" className="ain-workspace-panel ain-ai-v3" role="tabpanel" aria-labelledby="ain-tab-diagnosis" hidden={activeTab !== 'diagnosis'}>

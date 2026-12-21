@@ -37,7 +37,7 @@ export default function App() {
     };
   }, [homeActive]);
   return (
-    <div className={`ain-app ain-shell${homeActive ? " is-home" : ""}`}>
+    <div className={`ain-app ain-shell${homeActive ? " is-home" : ""}${workbenchActive ? " is-workbench" : ""}`}>
       {/* 低调的基站与信号背景，不接收鼠标操作 */}
       <svg
         className="ain-background"
@@ -117,13 +117,13 @@ export default function App() {
 
       {hasOpenedWorkbench && (
         <WorkbenchActivityContext.Provider value={workbenchActive}>
-          <div hidden={!workbenchActive}>
+          <div className="ain-workbench-host" hidden={!workbenchActive}>
             <WorkbenchPage />
           </div>
         </WorkbenchActivityContext.Provider>
       )}
 
-            {!homeActive && (
+      {!homeActive && (
         <footer className="ain-footer">
           <span>
             AI-NetTune · 观察网络，研判原因，比较预计效果

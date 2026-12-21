@@ -1,12 +1,12 @@
-"""核对 query_kpi 摘要中的四项指标。保留原引用校验结果。"""
+"""按引用、来源、窗口和统计口径核对网络指标。"""
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 _UNITS = {"RSRP": "dBm", "SINR": "dB", "吞吐量": "Mbps", "PRB": "%"}
 _REF = re.compile(r"(?<![a-zA-Z0-9_])E[0-9]{3,}(?![a-zA-Z0-9_])")
 _VALUE = re.compile(
     r"(?<![a-zA-Z])(?P<metric>RSRP|SINR|吞吐量|PRB)(?![a-zA-Z])"
-    r"(?:\s|[*：:=]|的|平均值?|均值|利用率|使用率|为|是|约|达到|约等于|等于|速率)*"
+    r"(?:\s|[*：:=]|的|热力图|网格|当前窗口|基准窗口|平均值?|均值|中位数|最低值?|最高值?|最小值?|最大值?|P50|P90|P95|利用率|使用率|为|是|约|达到|约等于|等于|速率)*"
     r"(?P<number>[+\-−]?\d+(?:\.\d+)?)\s*"
     r"(?P<unit>dBm|dB|Mbps|Mbit/s|Gbps|Kbps|%|％|[a-zA-Z]+)?"
     r"(?![\dA-Za-z]|\.\d)", re.I
@@ -22,7 +22,7 @@ def _extract(text):
         yield metric, Decimal(m["number"].replace("−", "-")), unit
 
 
-def _facts(evidence):
+def _kpi_facts(evidence):
     facts = {}
     for item in evidence:
         if item.get("status") != "success" or item.get("tool_name") != "query_kpi":
@@ -45,23 +45,109 @@ def _facts(evidence):
     return facts
 
 
+
+_NAMES = {"rsrp": "RSRP", "sinr": "SINR", "throughput": "吞吐量",
+          "thr": "吞吐量", "prb": "PRB", "prb_usage": "PRB"}
+_BAD = {"error", "insufficient_data", "no_data", "failed"}
+
+
+def _structured(item, metric, period, stat, ap):
+    """只读约定的测量字段，禁止从阈值、候选方案和任意数字中匹配。"""
+    data = item.get("data") or {}
+    tool = item.get("tool_name")
+    if not isinstance(data, dict) or item.get("status") != "success":
+        return
+    if data.get("status") in _BAD or data.get("data_status") in _BAD:
+        return
+    scope_ap = (data.get("query_ref") or {}).get("ap_id") or (item.get("arguments") or {}).get("ap_id")
+    if ap and scope_ap and ap != scope_ap:
+        return
+    if period == "baseline_window" and tool != "compare_windows":
+        return
+    if tool == "get_heatmap":
+        if _NAMES.get(data.get("metric")) == metric and data.get("unit") == _UNITS[metric]:
+            yield (data.get("value_stats") or {}).get(stat), "value_stats." + stat
+    elif tool == "compare_windows":
+        block = (data.get(period) or {}).get("metrics") or {}
+        for key, entry in block.items():
+            if _NAMES.get(key) == metric and entry.get("unit") == _UNITS[metric]:
+                yield entry.get(stat), f"{period}.metrics.{key}.{stat}"
+    elif stat == "mean" and tool == "run_registered_test":
+        hyp = data.get("hypothesis") or {}
+        if hyp.get("verifiable") is False or hyp.get("status") not in ("supported", "refuted"):
+            return
+        for key, value in (hyp.get("metrics") or {}).items():
+            if key.endswith("_avg") and _NAMES.get(key[:-4]) == metric:
+                yield value, "hypothesis.metrics." + key
+    elif stat == "mean" and tool == "fault_diagnosis":
+        detail = data.get("detail") or {}
+        aps = detail.get("ap_comparison") or []
+        primary = (detail.get("answer_focus") or {}).get("primary_ap") or detail.get("ap_filter")
+        if not primary and len(aps) == 1:
+            primary = aps[0].get("ap_id")
+        if not ap or ap == primary:
+            for entry in detail.get("kpi_evidence") or []:
+                if _NAMES.get(entry.get("metric")) == metric and entry.get("avg_value") is not None:
+                    yield entry["avg_value"], "detail.kpi_evidence.avg_value"
+                    return
+        for entry in aps:
+            if not (ap or primary) or entry.get("ap_id") != (ap or primary):
+                continue
+            for key, value in entry.items():
+                if key.endswith("_avg") and _NAMES.get(key[:-4]) == metric:
+                    yield value, "detail.ap_comparison." + key
+
+
+def _kind(label):
+    for pattern, kind in ((r"中位数", "median"), (r"最低|最小", "min"), (r"最高|最大", "max"),
+                          ("P95", "p95"), ("P90", "p90"), ("P50", "p50")):
+        if re.search(pattern, label, re.I):
+            return kind
+    return "mean"
+
+
 def check_metrics(answer, evidence):
-    """句内引用优先。只有全文唯一引用时才允许跨句使用。"""
-    facts = _facts(evidence)
+    facts = _kpi_facts(evidence)
+    records = {e["evidence_id"]: e for e in evidence if e.get("evidence_id")}
     all_ids = set(_REF.findall(answer))
     issues, checks = [], []
-    for sentence in re.split(r"[。！？!?；;\n]|(?<!\d)\.(?!\d)", answer):
-        ids = set(_REF.findall(sentence))
-        if not ids and len(all_ids) == 1:
-            ids = all_ids
-        for metric, number, unit in _extract(sentence):
-            values = {value for ref in ids for name, value in facts.get(ref, ())
-                      if name == metric}
+    for sentence in re.split(r"[。！？!?；;\n]|(?<!\d)\.(?!\d)", answer.replace("**", "")):
+        ids = set(_REF.findall(sentence)) or (all_ids if len(all_ids) == 1 else set())
+        for match in _VALUE.finditer(sentence):
+            metric = match["metric"].upper()
+            number = Decimal(match["number"].replace("−", "-"))
+            unit = (match["unit"] or _UNITS[metric]).replace("％", "%")
+            if unit.lower() == "mbit/s":
+                unit = "Mbps"
+            prefix = re.split("[，,]", sentence[:match.start("number")])[-1]
+            periods = re.findall(r"基准|历史|上一|前一|上期|当前|本期", prefix)
+            baseline = periods and periods[-1] not in ("当前", "本期")
+            period = "baseline_window" if baseline else "current_window"
+            stat = _kind(prefix)
+            aps = set(re.findall(r"AP-\d+", sentence, re.I))
+            ap = next(iter(aps)).upper() if len(aps) == 1 else None
+            values = {}
+            for ref in sorted(ids):
+                item = records.get(ref, {})
+                data = item.get("data") or {}
+                if not isinstance(data, dict) or data.get("data_status") in _BAD:
+                    continue
+                if not baseline and stat == "mean":
+                    for name, value in facts.get(ref, ()):
+                        if name == metric:
+                            values.setdefault(value, []).append(ref + ".query_kpi")
+                for raw, path in _structured(item, metric, period, stat, ap):
+                    try:
+                        value = Decimal(str(raw))
+                    except InvalidOperation:
+                        continue
+                    if value.is_finite():
+                        values.setdefault(value, []).append(ref + "." + path)
             problem = None
             if unit.lower() != _UNITS[metric].lower():
                 problem = f"预期单位为 {_UNITS[metric]}"
             elif not values:
-                problem = "没有可核对的 KPI 查询证据，请在同一句标明对应编号"
+                problem = "未找到同口径证据，请在本句标明来源及当前或基准窗口"
             elif len(values) > 1:
                 problem = "引用中存在多个不同数值，请分句引用"
             elif number not in values:
@@ -69,7 +155,9 @@ def check_metrics(answer, evidence):
             if problem:
                 issues.append(f"{metric} {number}{unit}：{problem}")
             checks.append({"metric": metric, "value": str(number), "unit": unit,
-                           "references": sorted(ids), "ok": problem is None})
+                           "ap_ids": sorted(a.upper() for a in aps),
+                           "references": sorted(ids), "stat": stat, "period": period,
+                           "sources": values.get(number, []), "ok": problem is None})
     return {"status": "failed" if issues else ("passed" if checks else "not_checked"),
             "checked": len(checks), "checks": checks, "violations": issues}
 
