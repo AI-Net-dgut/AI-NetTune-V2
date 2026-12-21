@@ -231,6 +231,10 @@ def _bounds_by_id(items, rows):
     return result
 
 
+_DATE_RANGE = re.compile(r"(?<![0-9])([0-9]{4}-[0-9]{2}-[0-9]{2})\s*(?:至|到|~|～|—|-)\s*"
+                         r"([0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9]|[ T]\d{2}:)")
+
+
 def validate_window(check, answer, evidence, user_request, context):
     """仅审核已引用的成功证据。保留原引用与数值校验错误。"""
     if not isinstance(check, dict) or not isinstance(check.get("ok"), bool):
@@ -287,6 +291,17 @@ def validate_window(check, answer, evidence, user_request, context):
     bounds = _bounds_by_id(items, rows) if evidence_ok else {}
     if allowed:
         for sentence in re.split(r"[。！？!?；;\n]", answer.replace("**", "")):
+            # 日期精度仅用于标明支持范围，不能当作查询窗口。
+            for match in _DATE_RANGE.finditer(sentence):
+                if not _RANGE_LABEL.search(sentence[:match.start()]):
+                    continue
+                refs = {r.upper() for r in _CITE.findall(sentence)}
+                ref = next(iter(refs)) if len(refs)==1 else None
+                interval = bounds.get(ref)
+                if interval and tuple(x[:10] for x in interval) == match.groups():
+                    verified_ranges.append({"id":ref, "interval":interval})
+                else:
+                    problems.append("数据范围日期与同句唯一证据不匹配")
             for match in _PAIR.finditer(sentence):
                 try:
                     pair = _window(*match.groups())
@@ -321,3 +336,23 @@ def validate_window(check, answer, evidence, user_request, context):
               "mode": mode, "requested": expected or compare_expected, "verified_spans": spans, "checks": rows, "violations": problems}
     return {**check, "window": report, "ok": check["ok"] and not problems,
             "violations": [*check.get("violations", []), *problems]}
+
+# 只删单独成句、用户没有询问的支持范围。不能删查询窗口、裁剪提示、业务事实或异常时段。
+_SINGLE_BOUND = re.compile(
+    r"(?:^|(?<=[。！？；;\n]))[ \t]*(?:[-*] *)?(?:数据(?:可用|支持|覆盖)?范围|data_range)"
+    r"[ \t:：为=]*(?:\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2})?)?"
+    r"\s*(?:到|至|~|～|—|-)\s*\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?"
+    r"[ \t（(【\[]*(?:证据(?:编号)?[ :：]*)?E\d{3,}[ \t）)】\]]*(?:[。；;]|(?=\n|$))",re.I)
+
+
+def remove_unasked_range(answer, request, check):
+    if re.search(r"范围|可用时段|数据覆盖|支持时段|数据起止|data_range", request, re.I):
+        return None
+    window = check.get("window") or {}
+    issues = window.get("violations") or []
+    if (len(issues)!=1 or not issues[0].startswith("数据范围")
+            or check.get("violations")!=issues or not window.get("checks")
+            or any(r.get("status")!="matched" for r in window["checks"])):
+        return None
+    cleaned, count = _SINGLE_BOUND.subn("",answer)
+    return cleaned.strip() if count == 1 else None

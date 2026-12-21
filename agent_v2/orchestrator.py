@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from .answer_validator import AnswerValidator
 from .metric_validator import validate_final
-from .window_validator import validate_window
+from .window_validator import validate_window, remove_unasked_range
 from .evidence import EvidenceManager
 from .executor import ToolExecutor
 from .registry import ToolRegistry
@@ -166,6 +166,19 @@ class DynamicOrchestrator:
 
                 if not isinstance(check, dict) or not isinstance(check.get("ok"), bool):
                     return build_response("error", error="答案校验器返回格式异常")
+                # 末步也可删除孤立的错误元数据句。只做一次完整复核，不消耗额外工具或模型调用。
+                if self.retry_once and correction is None and not check["ok"]:
+                    cleaned = remove_unasked_range(answer, user_request, check)
+                    if cleaned:
+                        checked = validate_final(cleaned, evidence, AnswerValidator())
+                        checked = validate_window(checked, cleaned, evidence, user_request, context)
+                        if (checked.get("ok") and checked.get("window", {}).get("status") == "passed"
+                                and set(checked["valid_evidence"]) == set(check["valid_evidence"])
+                                and checked.get("metrics") == check.get("metrics")):
+                            first_failure = check
+                            correction = {"kind": "range_cleanup"}
+                            checked["revision_kind"] = "range_cleanup"
+                            return build_response("success", answer=cleaned, answer_validation=checked)
                 if correction is not None:
                     check = ensure_preserved(check, correction)
                 if not check["ok"]:

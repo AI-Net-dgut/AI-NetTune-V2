@@ -6,6 +6,8 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .availability import insufficient_response
+from .presentation import build_presentation_payload, build_readable_evidence
+from .simulation_claims import expand_comparisons
 from .orchestrator import DynamicOrchestrator
 from .registry import create_default_registry
 from .versions import collect_version_info
@@ -80,6 +82,34 @@ def _public_trace(result):
     }
 
 
+def _present(req, result, response):
+    if response["code"] != 0:
+        return response
+    data = response["data"]
+    # 未引用的尝试保留在证据索引，但不参与主结论和方案排序。
+    empty = data["answer_validation"].get("kind") == "data_availability"
+    selected = {e["id"] for e in data["evidence"] if e["cited"] or empty}
+    rows = [r for r in result["evidence"] if r["evidence_id"] in selected]
+    other = [r for r in result["evidence"] if r["evidence_id"] not in selected]
+    bundle = build_presentation_payload(
+        {**result, "evidence": rows}, question=req.message,
+        requested_window={"start": req.window_start, "end": req.window_end})
+    meta = {m["id"]:m for m in bundle["evidence_meta"]}
+    if other:
+        meta.update({m["id"]: m for m in build_readable_evidence(other)})
+    for ev in data["evidence"]:
+        source = meta.get(ev["id"], {})
+        for key in ("title", "summary", "window", "data_status", "targets"):
+            if key in source:
+                ev[key] = source[key]
+    if empty:
+        # 缺样本时保留 P0 的确定性说明，不展示不完整结果或候选方案。
+        return response
+    for key in ("presentation", "plans", "plan_absent_reason", "charts"):
+        data[key] = bundle[key]
+    return response
+
+
 def analyze(req, registry, planner):
     context = dict(scenario=req.scenario, win_start=req.window_start, win_end=req.window_end)
 
@@ -93,6 +123,8 @@ def analyze(req, registry, planner):
                 accepted = {p.name for p in registry.get_spec(name).parameters}
                 scope = {key: value for key, value in context.items() if key in accepted}
                 decision = {**decision, "arguments": {**args, **scope}}
+        if isinstance(decision, dict) and decision.get("type") == "final" and isinstance(decision.get("answer"), str):
+            decision = {**decision, "answer": expand_comparisons(decision["answer"],payload["evidence"])}
         return decision
 
     agent = DynamicOrchestrator(registry, scoped, allowed_tools=TOOLS,
@@ -109,7 +141,7 @@ def analyze(req, registry, planner):
     missing = insufficient_response(req, result)
     if missing:
         text = missing["verdict"]["summary"]
-        return {"code": 0, "message": "数据不足", "data": {
+        response = {"code": 0, "message": "数据不足", "data": {
             "status": "success", "answer": text, "presentation": missing,
             "plans": [], "plan_absent_reason": "数据不足，未生成方案。", "charts": [],
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
@@ -123,6 +155,7 @@ def analyze(req, registry, planner):
             "evidence": [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
                           "cited": False, "versions": e.get("versions")} for e in result["evidence"]],
             "versions": collect_version_info(), **_public_trace(result)}}
+        return _present(req, result, response)
     valid = set(check.get("valid_evidence", [])) & set(check.get("cited_evidence", []))
     evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
                  "cited": e["evidence_id"] in valid, "versions": e.get("versions")}
@@ -137,11 +170,13 @@ def analyze(req, registry, planner):
     ok = status == "success"
     msg = {"success": "分析完成", "validation_failed": "回答未通过校验",
            "max_steps_reached": "已达到分析步数上限"}[status]
-    return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
+    response = {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
             "message": msg, "data": {"status": status, "answer": result["answer"] if ok else None,
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
             "answer_validation": check, "evidence": evidence,
             "versions": collect_version_info(), **_public_trace(result)}}
+
+    return _present(req, result, response)
 
 
 @router.post("/api/v2/agent/chat", tags=["V2"])

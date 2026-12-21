@@ -1,6 +1,7 @@
 """按引用、来源、窗口和统计口径核对网络指标。"""
 import re
 from .claim_scope import claim_scope
+from .simulation_claims import simulation_checks
 from .extended_metrics import extra_checks
 from decimal import Decimal, InvalidOperation
 
@@ -62,7 +63,8 @@ def _structured(item, metric, period, stat, ap):
     if data.get("status") in _BAD or data.get("data_status") in _BAD:
         return
     scope_ap = (data.get("query_ref") or {}).get("ap_id") or (item.get("arguments") or {}).get("ap_id")
-    if ap and scope_ap and ap != scope_ap:
+    # 定向研判同时返回被明确记录的其他 AP 对比行，不能读主 AP 的 kpi_evidence。
+    if ap and scope_ap and ap != scope_ap and tool != "fault_diagnosis":
         return
     if period == "baseline_window" and tool != "compare_windows":
         return
@@ -84,7 +86,7 @@ def _structured(item, metric, period, stat, ap):
     elif stat == "mean" and tool == "fault_diagnosis":
         detail = data.get("detail") or {}
         aps = detail.get("ap_comparison") or []
-        primary = (detail.get("answer_focus") or {}).get("primary_ap") or detail.get("ap_filter")
+        primary = scope_ap or (detail.get("answer_focus") or {}).get("primary_ap") or detail.get("ap_filter")
         if not primary and len(aps) == 1:
             primary = aps[0].get("ap_id")
         if not ap or ap == primary:
@@ -127,6 +129,11 @@ def check_metrics(answer, evidence):
     all_ids = set(_REF.findall(answer))
     issues, checks = [], []
     for sentence in re.split(r"[。！？!?；;\n]|(?<!\d)\.(?!\d)", answer.replace("**", "")):
+        simulated = simulation_checks(sentence, records)
+        if simulated is not None:
+            checks.extend(simulated[0])
+            issues.extend(simulated[1])
+            continue
         explicit = set(_REF.findall(sentence))
         extra, problems = extra_checks(sentence, explicit, records)
         checks.extend(extra)
