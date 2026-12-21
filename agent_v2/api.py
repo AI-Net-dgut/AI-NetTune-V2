@@ -53,9 +53,12 @@ def analyze(req, registry, planner):
         decision = planner(payload)
         if isinstance(decision, dict) and decision.get("type") == "tool_call":
             args = decision.get("arguments", {})
-            if isinstance(args, dict):
-                # 页面选定的场景、起止时间固定，不允许模型自行扩大窗口。
-                decision = {**decision, "arguments": {**args, **context}}
+            name = decision.get("tool")
+            if isinstance(args, dict) and isinstance(name, str) and name in TOOLS and registry.has_tool(name):
+                # 仅对工具声明的参数应用页面约束。模型自行传入的未知字段仍由执行器拒绝。
+                accepted = {p.name for p in registry.get_spec(name).parameters}
+                scope = {key: value for key, value in context.items() if key in accepted}
+                decision = {**decision, "arguments": {**args, **scope}}
         return decision
 
     agent = DynamicOrchestrator(registry, scoped, allowed_tools=TOOLS,
