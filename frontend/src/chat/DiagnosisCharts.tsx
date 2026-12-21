@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { EChartsOption } from "echarts";
 import type { ChatResult, DashboardData, Diagnosis, MetricKey, SpatialMapData } from "../types/backend";
 import { METRIC_META } from "../types/backend";
@@ -75,11 +76,13 @@ function EvidenceMap({ data, spatial, target, onSelect, connections }: {
   </SpatialChart>;
 }
 
-export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, spatialPending, spatialError, onSpatialRetry, busy, onTool, selection = null, userResult = null }: {
+export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, spatialPending, spatialError, onSpatialRetry, busy, onTool, selection = null, userResult = null, headerNote = null, allowToolQueries = true, focusOnSelection = true }: {
   data: DashboardData; diagnosis: Diagnosis | null; toolResult: ChatResult | null; spatial: SpatialMapData | null;
   userResult?: ChatResult | null;
   spatialPending: boolean; spatialError: string; onSpatialRetry: () => void; busy: boolean;
   onTool: (type: "heatmap" | "topology") => void; selection?: EvidenceSelection | null;
+  /** V2 当前窗口复用图表时可补充数据来源说明，并关闭会切回 V1 查询的按钮。 */
+  headerNote?: ReactNode; allowToolQueries?: boolean; focusOnSelection?: boolean;
 }) {
   const evidenceRef = useRef<HTMLElement>(null);
   // 图表画布/轴/提示框颜色随主题切换（深色下白底画布会变成深底）。
@@ -89,10 +92,10 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
   useEffect(() => {
     // 上方入口会通过 key 重建此面板。切换后把图表带入当前滚动区域，
     // 也移动键盘焦点；普通加载或手动切换标签时不抢占滚动位置。
-    if (selectionId == null) return;
+    if (selectionId == null || !focusOnSelection) return;
     evidenceRef.current?.focus({ preventScroll: true });
     evidenceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [selectionId]);
+  }, [selectionId, focusOnSelection]);
   const targetAps = diagnosis?.answerFocus?.targetAps.length ? diagnosis.answerFocus.targetAps
     : diagnosis?.answerFocus?.observedAps ?? diagnosis?.affectedAps;
   const firstAp = targetAps?.find(id => data.nodes.some(node => node.type === "ap" && node.id === id));
@@ -154,6 +157,7 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
       {([['trend', '指标趋势'], ['coverage', '覆盖热力图'], ['connections', '连接关系'], ['comparison', '对象对比']] as const).map(([key, label]) =>
         <button key={key} className="ain-button" type="button" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}
     </div></div>
+    {headerNote && <p className="ain-ai-note" role="note">{headerNote}</p>}
     {userSubject && <p className="ain-ai-result-scope" role="note">
       分析对象：{userSubject.id}{userSubject.apConstraint ? `，仅分析连接 ${userSubject.apConstraint} 的采样` : ''}。
       指标趋势来自该用户；覆盖图是同窗场景参考，连接图为最新采样服务关系，对比图为同窗对象参照。
@@ -168,8 +172,8 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
         <option value="ue">用户</option><option value="ap">AP</option></select></label>}
       {toolView === view && <label>数据<select value={useTool ? "tool" : "sample"} onChange={event => setUseTool(event.target.value === "tool")}>
         <option value="sample">已加载采样（可联动）</option><option value="tool">助手原始图（固定）</option></select></label>}
-      {view === "coverage" && <button type="button" className="ain-ai-text-button" disabled={busy} onClick={() => onTool("heatmap")}>查询范围热力图</button>}
-      {view === "connections" && <button type="button" className="ain-ai-text-button" disabled={busy} onClick={() => onTool("topology")}>查询范围连接</button>}
+      {allowToolQueries && view === "coverage" && <button type="button" className="ain-ai-text-button" disabled={busy} onClick={() => onTool("heatmap")}>查询范围热力图</button>}
+      {allowToolQueries && view === "connections" && <button type="button" className="ain-ai-text-button" disabled={busy} onClick={() => onTool("topology")}>查询范围连接</button>}
     </div>
     {usingTool && <p className="ain-ai-note">原始图：{originalMetric}；不按所选对象或指标重新查询。切回“已加载采样”可联动选择。</p>}
     {!usingTool && <p className="ain-ai-note">采样范围：{scopeLabel(data.scope)}{userSubject && view === "trend" ? ` · ${userSubject.id} · 用户观测` : view === "trend" || view === "comparison" ? ` · ${targetLabel(target)} · ${meta.label} / ${meta.unit}` : " · 全范围背景，选中节点仅高亮"}</p>}

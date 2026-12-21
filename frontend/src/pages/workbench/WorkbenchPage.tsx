@@ -508,6 +508,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
           : !hasAnalysis
             ? '尚未完成研判，可先提问，或返回问题研判/数据展示查看。'
             : '核对候选方案与仿真预计效果；修改参数或切换方案后需重新评估。';
+  const v2VerdictStatus = v2.result?.data?.presentation?.verdict?.status;
   const v2StageGuidance = activeTab === 'data'
     ? hasV2Analysis
       ? '深度分析已开始，可切到“问题研判”查看结论与关键数据。'
@@ -519,6 +520,8 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
           ? '深度分析未完成，可重试或切换到标准分析。'
           : v2.result && !(v2.result.code === 0 && v2.result.data?.status === "success")
             ? '本次分析未通过核对；可调整问题或时间范围后重试，不会自动切换分析方式。'
+            : v2VerdictStatus === "insufficient_data"
+              ? '数据不足：请调整时间范围或查询对象后重试。'
             : hasV2Analysis
               ? '深度分析已完成；本页展示结论、关键数据与原因，方案说明见“方案效果”。'
               : '在右侧 AI 网络助手中输入问题开始深度分析。'
@@ -526,7 +529,9 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         ? '正在分析，方案说明将在结果返回后展示。'
         : v2.error
           ? '深度分析未完成，暂未生成方案说明。'
-          : '深度分析以文字说明呈现方案；需要结构化候选方案与仿真对比时请使用标准分析。';
+          : v2VerdictStatus === "insufficient_data"
+            ? '数据不足，未生成候选方案；可调整时间范围后重试或使用标准分析。'
+            : '可查看结构化候选方案、处理建议与限制；参数调整和仿真交互请使用标准分析。';
   const stageGuidance = v2Mode ? v2StageGuidance : v1StageGuidance;
   function changeAnalysisMode(mode: AnalysisMode) {
     if (mode === "v2" && !v2Available) return;

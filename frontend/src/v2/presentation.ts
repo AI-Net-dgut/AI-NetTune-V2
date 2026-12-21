@@ -10,6 +10,10 @@ export type Tone = "success" | "warning" | "error" | "info" | "neutral";
 
 export function resultStatus(response: V2Response): { label: string; tone: Tone } {
   const status = response.data?.status;
+  if (response.code === 0 && status === "success"
+    && response.data?.presentation?.verdict?.status === "insufficient_data") {
+    return { label: "证据不足", tone: "warning" };
+  }
   if (status === "success") return { label: "分析完成", tone: "success" };
   if (status === "validation_failed") return { label: "核对未通过", tone: "error" };
   if (status === "max_steps_reached") return { label: "分析未完成", tone: "warning" };

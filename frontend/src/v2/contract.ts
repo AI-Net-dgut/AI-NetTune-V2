@@ -9,12 +9,23 @@
 export type V2VersionValue = string | number | boolean | null;
 export type V2Versions = Record<string, V2VersionValue>;
 
+export interface V2EvidenceTarget {
+  object_type: string;
+  object_id: string;
+  metric: string;
+}
+
 export interface V2Evidence {
   id: string;
   tool: string;
   status: string;
   cited: boolean;
   versions?: V2Versions;
+  title?: string;
+  summary?: string;
+  window?: V2WindowRange;
+  data_status?: string;
+  targets?: V2EvidenceTarget[];
 }
 
 export interface V2Step {
@@ -149,6 +160,43 @@ export interface V2Coverage {
   not_checked: V2CoverageItem[];
 }
 
+export interface V2PlanParameter {
+  name: string;
+  current: string;
+  suggested: string;
+  unit: string;
+}
+
+export interface V2PlanEffect {
+  metric: string;
+  before: string;
+  after: string;
+  unit: string;
+  delta: string;
+}
+
+export interface V2PlanCandidate {
+  id: string;
+  name: string;
+  target_ap: string;
+  parameters: V2PlanParameter[];
+  effects: V2PlanEffect[];
+  rationale: string;
+  prerequisites: string[];
+  risks: string[];
+  evidence_ids: string[];
+  source: string;
+}
+
+export interface V2Chart {
+  kind: string;
+  object_type: string;
+  object_id: string;
+  metric: string;
+  window: V2WindowRange | null;
+  evidence_ids: string[];
+}
+
 /**
  * 面向用户的结构化展示结果（后端补充清单中的可选 data.presentation）。
  * 所有字段都按“缺失即回退现有字段”处理：旧服务不返回时保持 undefined，
@@ -178,6 +226,10 @@ export interface V2Data {
   hypotheses?: V2Hypothesis[];
   hypothesis_summary?: V2HypothesisSummary | null;
   presentation?: V2Presentation;
+  /** 组长确认的顶层字段：plans/charts 为对象数组，plan_absent_reason 为字符串。 */
+  plans?: V2PlanCandidate[];
+  charts?: V2Chart[];
+  plan_absent_reason?: string;
 }
 
 export interface V2Response {
@@ -241,7 +293,29 @@ function parseEvidence(value: unknown): V2Evidence | null {
   };
   const versions = parseVersions(source.versions);
   if (versions) evidence.versions = versions;
+  const title = asString(source.title);
+  const summary = asString(source.summary);
+  const dataStatus = asString(source.data_status);
+  const window = parseWindowRange(source.window);
+  const targets = parseEvidenceTargets(source.targets);
+  if (title) evidence.title = title;
+  if (summary) evidence.summary = summary;
+  if (dataStatus) evidence.data_status = dataStatus;
+  if (window) evidence.window = window;
+  if (targets !== undefined) evidence.targets = targets;
   return evidence;
+}
+
+function parseEvidenceTargets(value: unknown): V2EvidenceTarget[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap(item => {
+    const source = asRecord(item);
+    if (!source) return [];
+    const objectId = asString(source.object_id);
+    const metric = asString(source.metric);
+    if (!objectId && !metric) return [];
+    return [{ object_type: asString(source.object_type), object_id: objectId, metric }];
+  });
 }
 
 function parseStep(value: unknown, index: number): V2Step | null {
@@ -520,6 +594,75 @@ function parsePresentation(value: unknown): V2Presentation | undefined {
   return Object.keys(presentation).length > 0 ? presentation : undefined;
 }
 
+function parsePlanParameters(value: unknown): V2PlanParameter[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(item => {
+    const source = asRecord(item);
+    if (!source) return [];
+    const name = asString(source.name);
+    const current = asText(source.current);
+    const suggested = asText(source.suggested);
+    if (!name && !current && !suggested) return [];
+    return [{ name, current, suggested, unit: asString(source.unit) }];
+  });
+}
+
+function parsePlanEffects(value: unknown): V2PlanEffect[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(item => {
+    const source = asRecord(item);
+    if (!source) return [];
+    const metric = asString(source.metric);
+    const before = asText(source.before);
+    const after = asText(source.after);
+    if (!metric && !before && !after) return [];
+    return [{
+      metric,
+      before,
+      after,
+      unit: asString(source.unit),
+      delta: asText(source.delta),
+    }];
+  });
+}
+
+function parsePlanCandidate(value: unknown, index: number): V2PlanCandidate | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const name = asString(source.name);
+  const targetAp = asString(source.target_ap);
+  if (!name && !targetAp) return null;
+  return {
+    id: asString(source.id) || `plan-${index + 1}`,
+    name,
+    target_ap: targetAp,
+    parameters: parsePlanParameters(source.parameters),
+    effects: parsePlanEffects(source.effects),
+    rationale: asString(source.rationale),
+    prerequisites: asStrings(source.prerequisites),
+    risks: asStrings(source.risks),
+    evidence_ids: asStrings(source.evidence_ids),
+    source: asString(source.source),
+  };
+}
+
+function parseChart(value: unknown): V2Chart | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const kind = asString(source.kind);
+  const objectId = asString(source.object_id);
+  const metric = asString(source.metric);
+  if (!kind && !objectId && !metric) return null;
+  return {
+    kind,
+    object_type: asString(source.object_type),
+    object_id: objectId,
+    metric,
+    window: parseWindowRange(source.window),
+    evidence_ids: asStrings(source.evidence_ids),
+  };
+}
+
 export function parseV2Data(value: unknown): V2Data {
   const source = asRecord(value) ?? {};
   const evidence = Array.isArray(source.evidence)
@@ -548,6 +691,19 @@ export function parseV2Data(value: unknown): V2Data {
   }
   const presentation = parsePresentation(source.presentation);
   if (presentation) data.presentation = presentation;
+  if (Array.isArray(source.plans)) {
+    data.plans = source.plans
+      .map(parsePlanCandidate)
+      .filter((item): item is V2PlanCandidate => item !== null);
+  }
+  if (Array.isArray(source.charts)) {
+    data.charts = source.charts
+      .map(parseChart)
+      .filter((item): item is V2Chart => item !== null);
+  }
+  if (typeof source.plan_absent_reason === "string") {
+    data.plan_absent_reason = source.plan_absent_reason;
+  }
   return data;
 }
 
