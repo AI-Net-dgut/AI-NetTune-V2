@@ -280,7 +280,7 @@
 3. 再补 `plans` 与 `charts`，切换到 V1 的方案组件和证据图。
 4. 最后加 `include_debug`，把步骤、假设原始记录、校验明细和版本移出默认响应，同时迁移验收脚本。
 
-前端进展（2026-12-21 更新）：可选适配层已完成并合并（PR #7）。`data.presentation` 的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`data_quality`、`coverage`，以及顶层 `plans`、`charts`、`plan_absent_reason`、`evidence.title/summary/window/data_status/targets` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回新字段时行为不变。前端已接入数据不足状态（`insufficient_data`：状态显示“证据不足”、来源标注“未核对”）、可读证据折叠展示（仅有 `title`/`summary` 且被引用时）、`plans` 只读展示，以及当前窗口 V1 图表复用（不发起新查询）。`data.charts` 尚未渲染，方案参数编辑与仿真交互仍待第二阶段。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
+前端进展（2026-12-21 更新）：可选适配层已完成并合并（PR #7）。`data.presentation` 的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`data_quality`、`coverage`，以及顶层 `plans`、`charts`、`plan_absent_reason`、`evidence.title/summary/window/data_status/targets` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回新字段时行为不变。前端已接入数据不足状态（`insufficient_data`：状态显示“证据不足”、来源标注“未核对”）、可读证据折叠展示（仅有 `title`/`summary` 且被引用时）、`plans` 只读展示与多方案切换，以及当前窗口 V1 图表复用（按 `data.charts` 的 `kind/object_id/metric/window` 初始化，不发起新查询；`charts` 缺失、为空数组或无匹配窗口引用时回退到 `verdict`/`facts` 展示当前窗口图表）。历史回顾时间窗已放开 V2；预测研判仍只用标准分析。参数编辑与仿真交互仍使用标准分析；超出当前加载窗口的图表等后端提供序列后再处理。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
 
 长期可以统一到一个响应契约：在 `/api/agent/chat` 增加 `analysis_mode="deep"`，返回同一份“V1 结构化结果 + `presentation`”，前端无需区分两套数据模型。短期不建议前端同时请求 V1 和 V2 再拼结果：会有双倍时延、模型结论不一致和证据编号/窗口口径不一致的风险。
 
@@ -323,3 +323,32 @@
 - 返回：HTTP 200、`code=40901`、`data.status=validation_failed`、`data.answer=null`、`retry_count=0`、`tool_calls=4`（`fault_diagnosis`、`run_registered_test`×2、`simulate_plan_candidates`）。
 - AP-03 的 RSRP/SINR/PRB 已按对象核对通过，说明同句多 AP 已拆分为分对象校验；但 AP-01、AP-02 的数值在证据中找不到同口径值，仍校验失败。
 - 当前失败点还包括：E004（`simulate_plan_candidates`）的吞吐量/RSRP/SINR 等指标被判“缺少同句、同对象的有效结构化证据”；回答写出数据范围 `2026-01-01 00:00:00` 至 `2026-01-30 23:59:00`，与同句 E001 的 `data_range`（`2026-01-01 00:00:00` 至 `2026-01-07 23:59:00`）不一致；`retry_count=0`，本轮未触发修订。
+
+### 2026-12-21 21:40 更新（main `6266746`）
+
+- 唐苗的展示层模块和程思源的展示层接口接入已合并：成功分支现在返回 `presentation`、`plans`、`plan_absent_reason`、`charts`，`evidence[]` 合并 `title/summary/window/data_status/targets`。
+- 程思源反馈：最新 `main` 上使用同一 AP-03 请求真实大模型复测已返回 `code=0`，完成 15 项指标核对，返回 4 个候选方案和 2 个图表引用。
+- 本地确定性 AP-03 回放（`python scripts/check_v2_ap03.py`）：`code=0`、15 项核对、2 个候选方案、2 个图表引用，全部检查通过。
+- 真实大模型前端复测需在本机后端启动并配置 `LLM_API_KEY` 后补跑。
+
+## 9. 全流程 V2 的剩余缺口（2026-12-21）
+
+### 9.1 历史回顾
+
+- V2 接口只接收窗口，不区分当前/历史；前端已放开历史回顾时间窗的 V2 使用，不需要后端新增字段。
+- V2 结果暂未写入“分析记录”页，分析记录和回放仍只覆盖 V1；如需保存/回放 V2 结果，需前端补记录持久化与展示。
+
+### 9.2 预测研判（需要后端/算法）
+
+1. **预测上下文**：在 V2 请求中加入 `forecast_id`、`base_time`、`horizon_minutes`、`target_window` 等字段，或由后端按 `forecast_id` 读取预测缓存。
+2. **预测工具接入**：V1 已有预测接口和 `forecast` 工具，但当前 V2 的 `TOOLS` 白名单不含 `forecast`；需接入 V2 编排并产出结构化预测证据（不能当作实测证据）。
+3. **展示层与方案**：`build_presentation`、`build_readable_evidence`、`build_charts` 等需支持预测 verdict、预期值、预测窗口、不确定性/限制、预测图表与方案；无法预测时仍返回 `insufficient_data`。
+4. **校验口径**：区分预测基准窗口、预测窗口与实测证据；未来窗口不能按历史 `data_range` 直接判 40901。
+5. **预测图表数据**：预测窗口超出当前已加载历史范围时，需提供降采样序列或图表数据接口。
+6. 前端在以上契约确定后再传预测上下文、启用预测场景 V2 入口并展示预测结果。
+
+### 9.3 图表覆盖（需要后端/算法补数据）
+
+- 当前 `build_charts` 只覆盖 `query_kpi`、`fault_diagnosis`（需有 `hourly_trend`）、`compare_windows`、`get_heatmap`、`get_topology`、`simulate_plan_candidates`；`query_spectrum`、`analyze_user_impact`、`run_registered_test`、`retrieve_cases` 等不会产生图表引用。
+- 如需频谱、用户影响、假设检验等专用图，需为对应工具补 `charts` 引用及前端可用的序列；新增 `kind` 需前后端共同约定。
+- 当前窗口图表前端已可回退显示；基准窗口、预测窗口等超出当前加载范围的图表仍需后端提供序列或专用接口。

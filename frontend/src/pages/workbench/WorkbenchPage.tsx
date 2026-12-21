@@ -219,7 +219,6 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     }
     const useV2 = analysisMode === "v2"
       && config.scenario === "校园"
-      && current.viewMode !== "history"
       && forecastTransfer?.key !== replayContextKey(current);
     if (useV2) {
       const key = replayContextKey(current);
@@ -349,11 +348,9 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const transferred = forecastTransfer?.key === contextKey ? forecastTransfer.handoff : null;
   const v2UnavailableReason = config.scenario !== "校园"
     ? "深度分析当前仅支持校园场景"
-    : clock.viewMode === "history"
-      ? "历史回顾模式继续使用标准分析"
-      : transferred
-        ? "预测研判继续使用标准分析"
-        : "";
+    : transferred
+      ? "预测研判继续使用标准分析"
+      : "";
   const v2Available = !v2UnavailableReason;
   const v2Mode = analysisMode === "v2" && v2Available;
   const effectiveAnalysisMode: AnalysisMode = v2Mode ? "v2" : "v1";
@@ -454,7 +451,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   }
   const selectedForecastAlert = transferred?.result.alerts.find(a => a.id === transferred.alertId);
   const analysisContext: AnalysisContext = v2Mode ? {
-    kind: 'current',
+    kind: clock.viewMode === 'history' ? 'history' : 'current',
     history: v2.window ?? scope,
     question: v2.question,
   } : transferred ? {
