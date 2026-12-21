@@ -24,8 +24,57 @@
 - HTTP 200 且 code 为 40901 时，展示 message 和 data.answer_validation.violations，禁止展示被拒绝的答案。40902 表示达到步数上限。
 - HTTP 400 参数错误、502 执行失败、503 模型未启用时，data 可为空，展示 message。前端按纯文本渲染模型回答，避免重复点击。
 - 暂无图表、方案执行和多轮会话数据。V1 原有图表继续用原接口。
+- V2 展示层（`data.presentation`、`plans`、`plan_absent_reason`、`charts` 与可读 `evidence[]`）由 `agent_v2.presentation` 确定性组装，接入方式见下节。
 
 前端主界面现在只展示“研判结论、关键数据、原因判断与限制”，工具过程、假设原始记录、校验明细和版本信息不展示。要支撑 V1 同层级的结论、阈值判断、建议、方案和证据图，后端/算法还需补充的结构化字段见 [V2-backend-data-requirements.md](V2-backend-data-requirements.md)。
+
+## 展示层组装模块 `agent_v2.presentation`
+
+该模块不调用大模型、不做网络/文件 IO，只读取编排结果的 `evidence[]` 与工具结构化输出，因此同一份工具结果重复调用输出一致。
+
+```python
+from agent_v2.presentation import (
+    build_presentation,
+    build_presentation_payload,
+    build_readable_evidence,
+    build_plans,
+    build_charts,
+)
+```
+
+- `build_presentation(result, *, question="", requested_window=None) -> dict`
+  返回 `data.presentation`：`{verdict, facts, causes, limitations, recommendations, data_quality, coverage}`。`result` 可直接传编排器结果 `{"evidence": rows, ...}`；`requested_window` 传页面请求窗口 `{"start": "...", "end": "..."}`，不传时从主工具 `query_ref` 推断。
+- `build_readable_evidence(result) -> list[dict]`
+  返回与 `data.evidence` 同 `id` 的元数据：`{id, evidence_id, title, summary, window, data_status, targets}`，其中 `summary` 为 1~3 句用户可读摘要，`targets` 为 `[{object_type, object_id, metric}]`。接入时按 `id` 合并进现有 `data.evidence`（保留原有 `tool/status/cited/versions`）。
+- `build_plans(result) -> {"plans": [...], "plan_absent_reason": str}`
+  `plans` 每项含 `id, name, target_ap, parameters[{name,current,suggested,unit}], effects[{metric,before,after,unit,delta}], rationale, prerequisites, risks, evidence_ids, source`。无方案时 `plans=[]` 且 `plan_absent_reason` 给出原因。
+- `build_charts(result) -> list[dict]`
+  每项含 `kind`（`trend` / `coverage` / `connections` / `comparison`）、`object_type`、`object_id`、`metric`、`window`、`evidence_ids`。
+- `build_presentation_payload(result, *, question="", requested_window=None) -> dict`
+  一次性返回 `{presentation, evidence_meta, plans, plan_absent_reason, charts}`，推荐 `api.py` 直接使用。
+
+接入示例（`api.py` 普通成功分支与 `insufficient_response` 分支共用；`insufficient_response` 的 `presentation.verdict.status` 会是 `insufficient_data`、`plans=[]`，仍保持 HTTP 200 / `code=0` / `status=success`，不伪装成 40901）：
+
+```python
+bundle = build_presentation_payload(orch_result, question=message, requested_window=requested_window)
+data["presentation"] = bundle["presentation"]
+data["plans"] = bundle["plans"]
+data["plan_absent_reason"] = bundle["plan_absent_reason"]
+data["charts"] = bundle["charts"]
+meta_by_id = {m["id"]: m for m in bundle["evidence_meta"]}
+for ev in data.get("evidence", []):
+    ev.update({k: meta_by_id.get(ev.get("id"), {}).get(k) for k in
+               ("title", "summary", "window", "data_status", "targets") if ev.get("id") in meta_by_id})
+```
+
+字段口径说明：
+- `facts[].value` 与 `facts[].threshold.value` 输出字符串（兼容前端 `V2PresentationFact.value: string`）；比例类指标按与回答一致的舍入展示。
+- 同一对象、同一指标、同一窗口只保留一条事实；无判定判据的事实 `assessment="not_judged"`、`threshold=null`；候选原因一律 `status="candidate"`，不写成根因；`recommendations` 仅从 `plans` 生成，未生成方案时返回 `[]` 并给 `plan_absent_reason`。
+- 主工具优先顺序：`fault_diagnosis` > `run_registered_test` > `simulate_plan_candidates` > `analyze_user_impact` > `compare_windows` > `query_kpi` > `get_heatmap` > `query_spectrum` > `get_topology` > `retrieve_cases`；历史案例不进入事实数字池。
+
+工具侧同步补充（保持原字段不变）：
+- `tool_query_kpi` 新增 `sample_count`、`weak_ratio`、`congestion_ratio`、`thresholds{rsrp,sinr,weak_ratio,congestion_ratio}` 与 `metrics{rsrp,sinr,throughput,prb_usage,weak_coverage_ratio,congestion_ratio}`；每个指标含 `mean,unit,label,valid_count,sample_count`，比例项额外含 `display_value`。
+- `tool_fault_diagnosis` 顶层新增 `sample_count`（与研判同一 effective_window/AP/UE 过滤口径的行数；无数据时为 `null`）。
 
 ## 后端 P1 / P2 工具
 

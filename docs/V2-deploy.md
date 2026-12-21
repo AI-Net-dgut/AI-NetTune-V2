@@ -46,7 +46,7 @@ curl.exe -s http://127.0.0.1:8000/api/health
 
 # 3) 确定性测试（不调用大模型）
 $env:NETTUNE_ENABLE_LLM = "0"
-python -m unittest tests.test_v2_api tests.test_agent_v2 tests.test_orchestrator tests.test_evidence tests.test_llm_planner_evidence tests.test_answer_validator tests.test_metric_validator tests.test_window_validator tests.test_retry tests.test_tool_window_fields tests.test_v2_backend_extensions tests.test_v2_p1_modules tests.test_v2_p2_tools
+python -m unittest tests.test_v2_api tests.test_agent_v2 tests.test_orchestrator tests.test_evidence tests.test_llm_planner_evidence tests.test_answer_validator tests.test_metric_validator tests.test_window_validator tests.test_retry tests.test_tool_window_fields tests.test_v2_backend_extensions tests.test_v2_p1_modules tests.test_v2_p2_tools tests.test_v2_presentation
 
 # 4) 真实模型端到端联调（需要已启动 v2_main:app 且配置 LLM_API_KEY）
 python scripts/check_v2_api.py

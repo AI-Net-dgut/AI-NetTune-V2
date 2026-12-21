@@ -1912,12 +1912,36 @@ def tool_query_kpi(scenario: str, win_start: str | None = None, win_end: str | N
         # 明确"只分析了子区间"；只有完全无数据时才标 no_data。
         data_status = "ok" if rows else "no_data"
     subject = ap_filter or ("网络整体" if not user_filter else f"用户 {user_filter}")
+
+    def _valid_values(key):
+        vals = []
+        for row in rows:
+            raw = row.get(key)
+            if raw is None or raw == "":
+                continue
+            try:
+                vals.append(float(raw))
+            except (TypeError, ValueError):
+                continue
+        return vals
+
+    def _metric_entry(key, unit, label, digits=1):
+        vals = _valid_values(key)
+        mean = round(statistics.mean(vals), digits) if vals else None
+        return {"mean": mean, "unit": unit, "label": label,
+                "valid_count": len(vals), "sample_count": len(rows)}
+
+    metrics_struct = {}
+    weak_ratio = None
+    congestion_ratio = None
     if rows:
         # 结论文案必须与数据一致：原先无论数据多差都写"整体运行平稳"，
         # 实测窗口 RSRP -111.2 dBm / SINR -15.0 dB 时仍显示"平稳"，评委一眼可见矛盾。
         _n = len(rows)
         _weak = sum(1 for r in rows if r.get("network_status") == "weak_coverage") / _n
         _cong = sum(1 for r in rows if r.get("network_status") == "congestion") / _n
+        weak_ratio = round(_weak, 4)
+        congestion_ratio = round(_cong, 4)
         _rsrp, _sinr = avg(rows, "rsrp"), avg(rows, "sinr")
         if _weak > 0.05 or _cong > 0.05:
             _verdict = (f"本时段存在明显劣化：弱覆盖采样占比 {_weak*100:.0f}%、"
@@ -1929,6 +1953,23 @@ def tool_query_kpi(scenario: str, win_start: str | None = None, win_end: str | N
         reply = (f"截至{win_end}，{subject}：{_verdict}。RSRP均值{_rsrp:.1f}dBm，"
                  f"SINR均值{_sinr:.1f}dB，平均吞吐量{avg(rows,'throughput'):.1f}Mbps，"
                  f"PRB利用率{avg(rows,'prb_usage'):.1f}%，共{_n}条采样。")
+        # 结构化指标与 reply 使用同一批 rows、同一舍入精度；前端/展示层不再解析自然语言。
+        metrics_struct = {
+            "rsrp": _metric_entry("rsrp", "dBm", "RSRP均值", 1),
+            "sinr": _metric_entry("sinr", "dB", "SINR均值", 1),
+            "throughput": _metric_entry("throughput", "Mbps", "平均吞吐量", 1),
+            "prb_usage": _metric_entry("prb_usage", "%", "PRB利用率", 1),
+            "weak_coverage_ratio": {
+                "mean": weak_ratio, "unit": "%", "label": "弱覆盖采样占比",
+                "valid_count": _n, "sample_count": _n,
+                "display_value": round(_weak * 100, 0),
+            },
+            "congestion_ratio": {
+                "mean": congestion_ratio, "unit": "%", "label": "拥塞采样占比",
+                "valid_count": _n, "sample_count": _n,
+                "display_value": round(_cong * 100, 0),
+            },
+        }
     elif ap_filter:
         reply = f"截至{win_end}，未找到 {ap_filter} 在 {win_start} ~ {win_end} 的采样数据（该时段无该 AP 的采样）。"
     elif user_filter:
@@ -1941,7 +1982,15 @@ def tool_query_kpi(scenario: str, win_start: str | None = None, win_end: str | N
             "effective_window": effective_window,
             "data_range": data_range,
             "data_status": data_status,
-            "range_notice": range_notice}
+            "range_notice": range_notice,
+            "sample_count": len(rows),
+            "metrics": metrics_struct,
+            "weak_ratio": weak_ratio,
+            "congestion_ratio": congestion_ratio,
+            "thresholds": {
+                "rsrp": -100.0, "sinr": 5.0,
+                "weak_ratio": 0.05, "congestion_ratio": 0.05,
+            }}
 
 # ---- 工具2：故障研判（意图 → 确定性规则引擎=接口2，LLM 不参与计算，规避幻觉） ----
 def _build_fault_reply(d: dict, scenario: str, win_start: str, win_end: str) -> str:
@@ -2293,6 +2342,13 @@ def tool_fault_diagnosis(scenario: str, win_start: str | None = None, win_end: s
         # 部分裁剪时仍对交集区间完成了研判，data_status=ok；裁剪事实由
         # range_notice + effective_window + data_range 交给窗口校验拦截。
         data_status = "ok"
+    # V2 展示层需要真实样本量；研判底层已按同一 effective_window / AP / UE 过滤，
+    # 这里用完全相同的过滤口径复算一次行数（索引过滤，开销很小）。
+    sample_count = None
+    if data_status == "ok" and effective_window:
+        sample_count = len(filter_rows(
+            scenario, effective_window["start"], effective_window["end"],
+            ap_id=ap_filter, user_id=user_filter))
     reply = _build_fault_reply(d, scenario, win_start, win_end)
     if ap_filter:
         # 明确回答"你问的那台"，并把同窗口其他 AP 的异常作为附加信息给出，
@@ -2323,7 +2379,8 @@ def tool_fault_diagnosis(scenario: str, win_start: str | None = None, win_end: s
             "effective_window": effective_window,
             "data_range": data_range,
             "data_status": data_status,
-            "range_notice": range_notice}
+            "range_notice": range_notice,
+            "sample_count": sample_count}
 
 # ---- 工具3：热力图（真实：按 UE 坐标网格聚合 RSRP，ECharts heatmap 直接渲染） ----
 def tool_heatmap(scenario: str, win_start: str | None = None, win_end: str | None = None) -> dict:
