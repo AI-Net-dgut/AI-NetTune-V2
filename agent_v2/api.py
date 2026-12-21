@@ -82,12 +82,10 @@ def _public_trace(result):
     }
 
 
-def _present(req, result, response):
-    if response["code"] != 0:
-        return response
-    data = response["data"]
+def _attach_presentation(data, result, req, *, presentation=None):
+    """把确定性展示层结果挂到响应 data 上，保持所有旧字段不变。"""
     # 未引用的尝试保留在证据索引，但不参与主结论和方案排序。
-    empty = data["answer_validation"].get("kind") == "data_availability"
+    empty = presentation is not None
     selected = {e["id"] for e in data["evidence"] if e["cited"] or empty}
     rows = [r for r in result["evidence"] if r["evidence_id"] in selected]
     other = [r for r in result["evidence"] if r["evidence_id"] not in selected]
@@ -104,10 +102,11 @@ def _present(req, result, response):
                 ev[key] = source[key]
     if empty:
         # 缺样本时保留 P0 的确定性说明，不展示不完整结果或候选方案。
-        return response
+        data["presentation"] = presentation
+        return data
     for key in ("presentation", "plans", "plan_absent_reason", "charts"):
         data[key] = bundle[key]
-    return response
+    return data
 
 
 def analyze(req, registry, planner):
@@ -141,7 +140,9 @@ def analyze(req, registry, planner):
     missing = insufficient_response(req, result)
     if missing:
         text = missing["verdict"]["summary"]
-        response = {"code": 0, "message": "数据不足", "data": {
+        evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
+                     "cited": False, "versions": e.get("versions")} for e in result["evidence"]]
+        data = {
             "status": "success", "answer": text, "presentation": missing,
             "plans": [], "plan_absent_reason": "数据不足，未生成方案。", "charts": [],
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
@@ -152,10 +153,10 @@ def analyze(req, registry, planner):
                                   "window": {"status": "not_checked", "checks": [],
                                              "requested": [req.window_start, req.window_end],
                                              "violations": []}},
-            "evidence": [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
-                          "cited": False, "versions": e.get("versions")} for e in result["evidence"]],
-            "versions": collect_version_info(), **_public_trace(result)}}
-        return _present(req, result, response)
+            "evidence": evidence,
+            "versions": collect_version_info(), **_public_trace(result)}
+        _attach_presentation(data, result, req, presentation=missing)
+        return {"code": 0, "message": "数据不足", "data": data}
     valid = set(check.get("valid_evidence", [])) & set(check.get("cited_evidence", []))
     evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
                  "cited": e["evidence_id"] in valid, "versions": e.get("versions")}
@@ -170,13 +171,14 @@ def analyze(req, registry, planner):
     ok = status == "success"
     msg = {"success": "分析完成", "validation_failed": "回答未通过校验",
            "max_steps_reached": "已达到分析步数上限"}[status]
-    response = {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
-            "message": msg, "data": {"status": status, "answer": result["answer"] if ok else None,
+    data = {"status": status, "answer": result["answer"] if ok else None,
             "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
             "answer_validation": check, "evidence": evidence,
-            "versions": collect_version_info(), **_public_trace(result)}}
-
-    return _present(req, result, response)
+            "versions": collect_version_info(), **_public_trace(result)}
+    if ok:
+        _attach_presentation(data, result, req)
+    return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
+            "message": msg, "data": data}
 
 
 @router.post("/api/v2/agent/chat", tags=["V2"])

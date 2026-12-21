@@ -82,7 +82,7 @@ python scripts/check_prophet.py --json
 
 ## 5. 当前验收基线
 
-- 单元测试：合并远端 `v2repo/main` 后，V2 相关 19 个测试模块（含 `test_v2_api`、`test_orchestrator`、`test_window_validator`、`test_v2_p1_modules`、`test_v2_p2_tools`、`test_v2_citation_retry`、`test_v2_joint_validation`、`test_v2_range_feedback`、`test_v2_scope`、`test_timeout_budget`）共 180 项通过；另 `tests/test_heatmap_spatial.py` 7 项独立通过。
+- 单元测试：当前全量命令 `python -m unittest discover -s tests -t .` 共 245 项通过（含 `test_v2_api` 新增的展示层接入与数据不足可读证据测试）；`tests/test_v2_presentation.py` 7 项通过。
 - 工具注册：默认 registry 15 个工具，其中只读白名单 10 个：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`、`query_spectrum`、`get_topology`、`get_heatmap`；写工具 `save_case`、`review_case` 不对聊天接口开放。
 - 窗口校验：单窗口工具覆盖 `query_kpi`、`fault_diagnosis`、`query_spectrum`、`get_topology`、`get_heatmap`、`run_registered_test`、`simulate_plan_candidates`、`analyze_user_impact`；`compare_windows` 走双窗口规则（当前窗口 + 显式/推断基准窗口），真实数据独立冒烟均通过。`retrieve_cases` 仅作历史参考线索，需搭配当前窗口证据。
 - 数据覆盖/异常返回：场景无采样返回 `data_status=no_data` 并在 `range_notice` 写明实际覆盖场景；采样行存在但指标全缺失（`compare_windows` / `simulate_plan_candidates`）或所有 UE 样本不足/无 `user_id`（`analyze_user_impact`）返回 `data_status=insufficient_data`，不得进入有效排名或用户影响结论。
@@ -92,5 +92,5 @@ python scripts/check_prophet.py --json
 ## 6. 仍无法在本地独立验收的部分
 
 - 真实大模型多轮对话质量、提示词遵循与超时预算，需要配置有效 `LLM_API_KEY` 后跑 `scripts/check_v2_api.py` 验证。
-- 前端对 V2 响应字段（`versions`、`answer_validation`、`evidence`）的展示联调，需要与前端同学确认。
+- 前端对 V2 响应字段（`versions`、`answer_validation`、`evidence`、`presentation`、`plans`、`charts`）的展示联调，需要与前端同学确认；`api.py` 已在成功与数据不足分支接入展示层字段。
 - 组长侧是否把 P1/P2 新工具纳入其提示词/编排策略，需要双方联调确认；当前跨工具边界已通过统一 `query_ref / effective_window / data_range / data_status / range_notice / versions` 约定。
