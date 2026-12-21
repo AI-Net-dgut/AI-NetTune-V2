@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { V2PlanCandidate, V2Recommendation } from "./contract";
 import type { V2AnalysisView } from "./useV2Analysis";
 import { digestAnswer } from "./presentation";
@@ -43,22 +44,42 @@ function RecommendationList({ recommendations }: { recommendations: V2Recommenda
 }
 
 function PlanCandidates({ plans }: { plans: V2PlanCandidate[] }) {
+  const [selectedId, setSelectedId] = useState(plans[0]?.id ?? "");
+  const selected = plans.find(plan => plan.id === selectedId) ?? plans[0];
+  if (!selected) return null;
   return (
     <div className="ain-diagnosis-sections">
       <section className="ain-diagnosis-section is-action" aria-labelledby="ain-v2-plan-candidates-title">
         <h4 id="ain-v2-plan-candidates-title">候选方案</h4>
+        {plans.length > 1 && (
+          <div className="ain-plan-switch-block">
+            <div className="ain-plan-switch-label"><span>切换方案</span><span>{plans.length} 个方案</span></div>
+            <div className="ain-plan-switch" role="group" aria-label="选择候选方案">
+              {plans.map(plan => (
+                <button
+                  key={plan.id}
+                  type="button"
+                  className="ain-plan-switch-button"
+                  aria-pressed={plan.id === selected.id}
+                  onClick={() => setSelectedId(plan.id)}
+                >
+                  <strong>{plan.name || plan.id}</strong>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <ul className="ain-v2-recommendations">
-          {plans.map(plan => (
-            <li key={plan.id} className="ain-v2-recommendation">
+          <li key={selected.id} className="ain-v2-recommendation">
               <h5>
-                {plan.name || plan.id}
-                {plan.target_ap && (
-                  <span className="ain-v2-badge" data-tone="info">{plan.target_ap}</span>
+                {selected.name || selected.id}
+                {selected.target_ap && (
+                  <span className="ain-v2-badge" data-tone="info">{selected.target_ap}</span>
                 )}
               </h5>
-              {plan.parameters.length > 0 && (
+              {selected.parameters.length > 0 && (
                 <ul className="ain-v2-plan-list">
-                  {plan.parameters.map((parameter, index) => (
+                  {selected.parameters.map((parameter, index) => (
                     <li key={index}>
                       {parameter.name}：{parameter.current || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
                       {" → "}
@@ -67,9 +88,9 @@ function PlanCandidates({ plans }: { plans: V2PlanCandidate[] }) {
                   ))}
                 </ul>
               )}
-              {plan.effects.length > 0 && (
+              {selected.effects.length > 0 && (
                 <ul className="ain-v2-plan-list">
-                  {plan.effects.map((effect, index) => (
+                  {selected.effects.map((effect, index) => (
                     <li key={index}>
                       {effect.metric}：{effect.before || "—"}{effect.unit ? ` ${effect.unit}` : ""}
                       {" → "}
@@ -79,15 +100,14 @@ function PlanCandidates({ plans }: { plans: V2PlanCandidate[] }) {
                   ))}
                 </ul>
               )}
-              {plan.rationale && <p>{plan.rationale}</p>}
-              {plan.prerequisites.length > 0 && (
-                <p className="ain-v2-note"><strong>前提：</strong>{plan.prerequisites.join("；")}</p>
+              {selected.rationale && <p>{selected.rationale}</p>}
+              {selected.prerequisites.length > 0 && (
+                <p className="ain-v2-note"><strong>前提：</strong>{selected.prerequisites.join("；")}</p>
               )}
-              {plan.risks.length > 0 && (
-                <p className="ain-v2-note"><strong>风险：</strong>{plan.risks.join("；")}</p>
+              {selected.risks.length > 0 && (
+                <p className="ain-v2-note"><strong>风险：</strong>{selected.risks.join("；")}</p>
               )}
-            </li>
-          ))}
+          </li>
         </ul>
         <p className="ain-v2-note">以上为后端返回的结构化候选方案；参数调整与仿真交互仍请使用标准分析。</p>
       </section>
