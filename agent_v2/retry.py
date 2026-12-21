@@ -6,7 +6,8 @@ from .window_validator import validate_window
 
 
 def _key(metric):
-    return tuple(metric.get(k) for k in ("metric", "value", "unit", "stat", "period"))
+    return (tuple(metric.get(k) for k in ("metric", "value", "unit", "stat", "period")),
+            tuple(metric.get("ap_ids", [])))
 
 
 def _verified_claims(metrics):
@@ -18,7 +19,7 @@ def _unique_source(metric, items):
     name = metric["metric"]
     aps = metric.get("ap_ids", [])
     if (len(aps) > 1 or metric["period"] != "current_window" or metric["stat"] != "mean"
-            or metric["unit"].lower() != _UNITS[name].lower()):
+            or name not in _UNITS or metric["unit"].lower() != _UNITS[name].lower()):
         return None
     ap = aps[0] if aps else None
     number = Decimal(metric["value"])
@@ -112,6 +113,7 @@ def correction_request(answer, evidence, request, context, check):
         "draft": answer[:1600],
         "violations": [str(v)[:200] for v in check.get("violations", [])[:8]],
         "required_metrics": [m["metric"] for m in metrics],
+        "required_objects": [(m["metric"], tuple(m.get("ap_ids", []))) for m in metrics],
         "reference": ref,
     }
 
@@ -128,7 +130,10 @@ def ensure_preserved(check, correction):
                 *check.get("violations", []), "修订稿改变了已核实的指标、证据来源或有效窗口"]}
         return check
     got = Counter(m["metric"] for m in check.get("metrics", {}).get("checks", []))
+    objects = Counter((m["metric"], tuple(m.get("ap_ids", [])))
+                      for m in check.get("metrics", {}).get("checks", []))
     if (got != Counter(correction["required_metrics"])
+            or ("required_objects" in correction and objects != Counter(correction["required_objects"]))
             or correction["reference"] not in check.get("cited_evidence", [])
             or check.get("window", {}).get("status") != "passed"):
         return {**check, "ok": False, "violations": [

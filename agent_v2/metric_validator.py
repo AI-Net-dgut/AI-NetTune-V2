@@ -1,5 +1,6 @@
 """按引用、来源、窗口和统计口径核对网络指标。"""
 import re
+from .claim_scope import claim_scope
 from decimal import Decimal, InvalidOperation
 
 _UNITS = {"RSRP": "dBm", "SINR": "dB", "吞吐量": "Mbps", "PRB": "%"}
@@ -89,7 +90,8 @@ def _structured(item, metric, period, stat, ap):
             for entry in detail.get("kpi_evidence") or []:
                 if _NAMES.get(entry.get("metric")) == metric and entry.get("avg_value") is not None:
                     yield entry["avg_value"], "detail.kpi_evidence.avg_value"
-                    return
+                    if not ap:
+                        return
         for entry in aps:
             if not (ap or primary) or entry.get("ap_id") != (ap or primary):
                 continue
@@ -106,13 +108,25 @@ def _kind(label):
     return "mean"
 
 
+def _same_ap_precision(values, ids, ap, number):
+    """仅允许同一 AP 两个已记录的显示精度，不能把任意近似值补为事实。"""
+    if not ap or len(ids) != 1 or len(values) != 2 or number not in values:
+        return False
+    paths = [path for sources in values.values() for path in sources]
+    # 两位小数和一位小数分别代表半个末位的舍入范围，只有范围相交才兼容。
+    rounding = (Decimal("0.01") + Decimal("0.1")) / 2
+    return (len(paths) == 2 and max(values) - min(values) <= rounding
+            and any(".detail.kpi_evidence." in p for p in paths)
+            and any(".detail.ap_comparison." in p for p in paths))
+
+
 def check_metrics(answer, evidence):
     facts = _kpi_facts(evidence)
     records = {e["evidence_id"]: e for e in evidence if e.get("evidence_id")}
     all_ids = set(_REF.findall(answer))
     issues, checks = [], []
     for sentence in re.split(r"[。！？!?；;\n]|(?<!\d)\.(?!\d)", answer.replace("**", "")):
-        ids = set(_REF.findall(sentence)) or (all_ids if len(all_ids) == 1 else set())
+        sentence_ids = set(_REF.findall(sentence)) or (all_ids if len(all_ids) == 1 else set())
         for match in _VALUE.finditer(sentence):
             metric = match["metric"].upper()
             number = Decimal(match["number"].replace("−", "-"))
@@ -124,7 +138,7 @@ def check_metrics(answer, evidence):
             baseline = periods and periods[-1] not in ("当前", "本期")
             period = "baseline_window" if baseline else "current_window"
             stat = _kind(prefix)
-            aps = set(re.findall(r"AP-\d+", sentence, re.I))
+            aps, ids = claim_scope(sentence, match.start(), sentence_ids)
             ap = next(iter(aps)).upper() if len(aps) == 1 else None
             values = {}
             for ref in sorted(ids):
@@ -132,6 +146,10 @@ def check_metrics(answer, evidence):
                 data = item.get("data") or {}
                 if not isinstance(data, dict) or data.get("data_status") in _BAD:
                     continue
+                if ap and item.get("tool_name") == "query_kpi":
+                    scope = (data.get("query_ref") or {}).get("ap_id") or (item.get("arguments") or {}).get("ap_id")
+                    if str(scope).upper() != ap:
+                        continue
                 if not baseline and stat == "mean":
                     for name, value in facts.get(ref, ()):
                         if name == metric:
@@ -148,7 +166,7 @@ def check_metrics(answer, evidence):
                 problem = f"预期单位为 {_UNITS[metric]}"
             elif not values:
                 problem = "未找到同口径证据，请在本句标明来源及当前或基准窗口"
-            elif len(values) > 1:
+            elif len(values) > 1 and not _same_ap_precision(values, ids, ap, number):
                 problem = "引用中存在多个不同数值，请分句引用"
             elif number not in values:
                 problem = f"证据值为 {next(iter(values))}{_UNITS[metric]}"

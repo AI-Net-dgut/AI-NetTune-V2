@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from .availability import insufficient_response
 from .orchestrator import DynamicOrchestrator
 from .registry import create_default_registry
 from .versions import collect_version_info
@@ -104,6 +105,24 @@ def analyze(req, registry, planner):
     if status == "error":
         return JSONResponse(status_code=502, content={
             "code": 50201, "message": "分析执行失败，请检查模型服务及配置", "data": None})
+    # 只提供程序生成的缺样本说明，绝不透传原始模型回答。
+    missing = insufficient_response(req, result)
+    if missing:
+        text = missing["verdict"]["summary"]
+        return {"code": 0, "message": "数据不足", "data": {
+            "status": "success", "answer": text, "presentation": missing,
+            "plans": [], "plan_absent_reason": "数据不足，未生成方案。", "charts": [],
+            "tool_calls": result["tool_calls"], "retry_count": result["retry_count"],
+            "answer_validation": {"ok": True, "kind": "data_availability",
+                                  "violations": [], "cited_evidence": [], "valid_evidence": [],
+                                  "metrics": {"status": "not_checked", "checked": 0,
+                                              "checks": [], "violations": []},
+                                  "window": {"status": "not_checked", "checks": [],
+                                             "requested": [req.window_start, req.window_end],
+                                             "violations": []}},
+            "evidence": [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
+                          "cited": False, "versions": e.get("versions")} for e in result["evidence"]],
+            "versions": collect_version_info(), **_public_trace(result)}}
     valid = set(check.get("valid_evidence", [])) & set(check.get("cited_evidence", []))
     evidence = [{"id": e["evidence_id"], "tool": e["tool_name"], "status": e["status"],
                  "cited": e["evidence_id"] in valid, "versions": e.get("versions")}

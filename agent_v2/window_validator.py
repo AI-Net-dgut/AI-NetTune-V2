@@ -1,6 +1,7 @@
 """单时段工具与 compare_windows 双时段的引用窗口校验。时间按项目本地时钟处理。"""
 from datetime import datetime, timedelta
 import re
+from .claim_scope import claim_scope
 
 _STAMP = r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?"
 _PAIR = re.compile(rf"({_STAMP})\s*(?:到|至|~|～|—|-)\s*({_STAMP})(?![\d:+Z-])")
@@ -190,7 +191,7 @@ def _verified_span(sentence, match, pair, items, rows):
     if not re.search(r"(异常|故障|拥塞|弱覆盖)(时段|区间|发生时间|持续时间)\s*[为：:]*\s*$", prefix):
         return None
     refs = set(re.findall(r"(?<![A-Za-z0-9_])E[0-9]{3,}(?![A-Za-z0-9_])", sentence))
-    aps = set(re.findall(r"AP-\d+", sentence.upper()))
+    aps, refs = claim_scope(sentence, match.start(), refs)
     for e in items:
         ref = e["evidence_id"]
         if ref not in refs or e["tool_name"] != "fault_diagnosis":
