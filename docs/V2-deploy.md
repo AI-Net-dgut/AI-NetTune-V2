@@ -50,13 +50,17 @@ python -m unittest tests.test_v2_api tests.test_agent_v2 tests.test_orchestrator
 
 # 4) 真实模型端到端联调（需要已启动 v2_main:app 且配置 LLM_API_KEY）
 python scripts/check_v2_api.py
+
+# 5) Prophet 运行环境自检（不依赖正在运行的服务）
+python scripts/check_prophet.py --json
 ```
 
 `/api/health` 重点看：
 
 - `data.ok = true`，网络表与频谱表 `rows > 0`；
 - `capabilities.llm_key_configured = true`（否则 V2 接口会 503）；
-- `capabilities.prophet / kriging` 可接受降级，但接口会如实返回 `method`。
+- `capabilities.kriging = true`（否则 `/api/data/heatmap` 降级为 `grid_mean`，`fallback_reason=kriging_unavailable`）；
+- `capabilities.prophet = true` 且 `capabilities.prophet_runtime.done = true`、`ok = true`（否则接口 10 会降级为移动平均，按 `scripts/check_prophet.py --json` 排查）。
 
 ## 4. 异常与降级验收矩阵
 
@@ -78,10 +82,12 @@ python scripts/check_v2_api.py
 
 ## 5. 当前验收基线
 
-- 单元测试：`tests.test_v2_api`、`tests.test_agent_v2`、`tests.test_orchestrator`、`tests.test_evidence`、`tests.test_llm_planner_evidence`、`tests.test_answer_validator`、`tests.test_metric_validator`、`tests.test_window_validator`、`tests.test_retry`、`tests.test_tool_window_fields`、`tests.test_v2_backend_extensions`、`tests.test_v2_p1_modules`、`tests.test_v2_p2_tools` 共 130 项通过。
+- 单元测试：`tests.test_v2_api`、`tests.test_agent_v2`、`tests.test_orchestrator`、`tests.test_evidence`、`tests.test_llm_planner_evidence`、`tests.test_answer_validator`、`tests.test_metric_validator`、`tests.test_window_validator`、`tests.test_retry`、`tests.test_tool_window_fields`、`tests.test_v2_backend_extensions`、`tests.test_v2_p1_modules`、`tests.test_v2_p2_tools` 共 135 项通过（另 `tests/test_heatmap_spatial.py` 7 项独立通过）。
 - 工具注册：默认 registry 15 个工具，其中只读白名单 10 个：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`、`query_spectrum`、`get_topology`、`get_heatmap`；写工具 `save_case`、`review_case` 不对聊天接口开放。
 - 窗口校验：单窗口工具覆盖 `query_kpi`、`fault_diagnosis`、`query_spectrum`、`get_topology`、`get_heatmap`、`run_registered_test`、`simulate_plan_candidates`、`analyze_user_impact`；`compare_windows` 走双窗口规则（当前窗口 + 显式/推断基准窗口），真实数据独立冒烟均通过。`retrieve_cases` 仅作历史参考线索，需搭配当前窗口证据。
-- 真实数据冒烟（2026-01-03 09:00:00～10:00:00，AP-01）：频谱 3050 条采样/50 频段；拓扑 1 AP/3 UE/3 连接；热力图 147 个网格；证据版本快照含 `data_version`、各模块口径版本。
+- 数据覆盖/异常返回：场景无采样返回 `data_status=no_data` 并在 `range_notice` 写明实际覆盖场景；采样行存在但指标全缺失（`compare_windows` / `simulate_plan_candidates`）或所有 UE 样本不足/无 `user_id`（`analyze_user_impact`）返回 `data_status=insufficient_data`，不得进入有效排名或用户影响结论。
+- 真实数据冒烟（2026-01-03 09:00:00～10:00:00，AP-01）：频谱 3050 条采样/50 频段；拓扑 1 AP/3 UE/3 连接；热力图（RSRP）183 个采样点、504 个网格，`method=kriging`，`values` 与同序 `variance` 各 504 条，`fallback_reason=null`。
+- 部署能力实测（本机 Python 3.14.3）：`/api/health` 返回 `capabilities.kriging=true`、`capabilities.prophet=true`、`capabilities.prophet_runtime={"done":true,"ok":true}`；`scripts/check_prophet.py --json` 返回 `sample_method=prophet`。
 
 ## 6. 仍无法在本地独立验收的部分
 

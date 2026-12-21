@@ -135,6 +135,10 @@ def simulate_plan_candidates(
     elif clipped:
         notices.append(f"窗口已裁剪为 {eff_start} ~ {eff_end}")
     if not rows:
+        data_scenarios = tuple(getattr(_main, "_DATA_SCENARIOS", ()) or ())
+        if data_scenarios and scenario not in data_scenarios:
+            notices.append(
+                f"场景「{scenario}」当前没有采样数据；数据集实际覆盖：{'、'.join(data_scenarios)}")
         notices.append(f"{ap_norm} 在该窗口没有采样，无法做同基线仿真")
         return {
             "reply": f"{ap_norm} 在 {win_start} ~ {win_end} 没有采样，无法仿真候选方案。",
@@ -147,6 +151,34 @@ def simulate_plan_candidates(
             "range_notice": "；".join(notices),
             "scope": {"scenario": scenario, "ap_id": ap_norm,
                       "window": {"start": win_start, "end": win_end}, "samples": 0},
+            "baseline": base_state,
+            "ranking": [],
+            "rejected": [],
+            "method": {"name": "经验系数外推（非信道模型）", "version": RANK_VERSION,
+                       "assumptions": list(plan_model.SIM_ASSUMPTIONS),
+                       "limitations": list(plan_model.SIM_LIMITATIONS)},
+        }
+
+    # 仿真只建模 rsrp / prb_usage；采样行存在但这两个指标都缺失时，
+    # 继续排序会得到一堆 0 分的“有效方案”，必须标为数据不足并停止输出排名。
+    has_modeled_metric = any(
+        _finite(row.get("rsrp")) is not None or _finite(row.get("prb_usage")) is not None
+        for row in rows
+    )
+    if not has_modeled_metric:
+        notices.append(f"采样缺少 rsrp/prb_usage 有效值，无法做同基线仿真（共 {len(rows)} 条采样）")
+        return {
+            "reply": (f"{ap_norm} 在窗口内共 {len(rows)} 条采样，但缺少 rsrp/prb_usage 有效值，"
+                      f"无法仿真候选方案。"),
+            "intent": "simulate_plan_candidates",
+            "query_ref": {"scenario": scenario, "start_time": win_start, "end_time": win_end,
+                          "ap_id": ap_norm},
+            "effective_window": None if outside else {"start": eff_start, "end": eff_end},
+            "data_range": data_range,
+            "data_status": "insufficient_data",
+            "range_notice": "；".join(notices),
+            "scope": {"scenario": scenario, "ap_id": ap_norm,
+                      "window": {"start": win_start, "end": win_end}, "samples": len(rows)},
             "baseline": base_state,
             "ranking": [],
             "rejected": [],

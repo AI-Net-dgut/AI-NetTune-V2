@@ -186,8 +186,14 @@ def compare_windows(
     comparison = {
         m: _compare_stats(current_stats[m], baseline_stats[m]) for m in metrics
     }
+    # 行存在不等于指标有效：只有当前窗口和基准窗口同一个指标都至少有一个有效值，
+    # 才能形成可比较的统计结论；否则必须如实标为 insufficient_data。
+    comparable_metrics = [
+        m for m in metrics
+        if current_stats[m]["valid_count"] > 0 and baseline_stats[m]["valid_count"] > 0
+    ]
 
-    if cur_rows and base_rows:
+    if cur_rows and base_rows and comparable_metrics:
         data_status = "ok"
     elif not cur_rows and not base_rows:
         data_status = "no_data"
@@ -195,6 +201,10 @@ def compare_windows(
         data_status = "insufficient_data"
 
     notices: list[str] = []
+    data_scenarios = tuple(getattr(_main, "_DATA_SCENARIOS", ()) or ())
+    if not cur_rows and not base_rows and data_scenarios and scenario not in data_scenarios:
+        notices.append(
+            f"场景「{scenario}」当前没有采样数据；数据集实际覆盖：{'、'.join(data_scenarios)}")
     if cur_outside:
         notices.append(f"当前窗口超出网络数据支持范围 {data_range['start']} ~ {data_range['end']}")
     elif cur_clipped:
@@ -206,16 +216,22 @@ def compare_windows(
     if inferred_baseline:
         notices.append("基准窗口未提供，按当前窗口之前紧邻的等长时段推断")
     if data_status != "ok":
-        notices.append("当前窗口或基准窗口缺少有效采样，对比结果只能作为不完整参考")
+        if cur_rows and base_rows and not comparable_metrics:
+            notices.append("所选指标在当前窗口或基准窗口缺少有效值，无法形成对比结论")
+        else:
+            notices.append("当前窗口或基准窗口缺少有效采样，对比结果只能作为不完整参考")
 
-    if cur_rows:
-        sample_metric = metrics[0]
+    if cur_rows and comparable_metrics:
+        sample_metric = comparable_metrics[0]
         stats = current_stats[sample_metric]
         mean_text = "无有效值" if stats["mean"] is None else f"{stats['mean']} {stats['unit']}"
         median_text = "无有效值" if stats["median"] is None else f"{stats['median']} {stats['unit']}"
         reply = (f"{ap_filter or (user_filter or scenario)} 当前窗口共 {len(cur_rows)} 条采样，"
                  f"{sample_metric} 均值 {mean_text}、中位数 {median_text}；"
                  f"基准窗口共 {len(base_rows)} 条采样。")
+    elif cur_rows and base_rows:
+        reply = (f"{scenario} 当前窗口 {win_start} ~ {win_end} 与基准窗口均共有采样，"
+                 f"但所选指标缺少有效值，无法完成对比。")
     else:
         reply = f"{scenario} 当前窗口 {win_start} ~ {win_end} 没有有效采样，无法计算统计量。"
 

@@ -200,19 +200,45 @@ def analyze_user_impact(
     elif clipped:
         notices.append(f"窗口已裁剪为 {eff_start} ~ {eff_end}")
     if not rows:
+        data_scenarios = tuple(getattr(_main, "_DATA_SCENARIOS", ()) or ())
+        if data_scenarios and scenario not in data_scenarios:
+            notices.append(
+                f"场景「{scenario}」当前没有采样数据；数据集实际覆盖：{'、'.join(data_scenarios)}")
         notices.append(f"{ap_norm} 在该窗口没有采样，无法分析用户影响")
         impact = classify_user_impact([], [])
+        data_status = "no_data"
+        reply = f"{ap_norm} 在 {win_start} ~ {win_end} 没有采样，无法输出用户影响。"
     else:
         adjusted = plan_model.apply_deltas(rows, d_rsrp, d_prb, ap_norm)
         impact = classify_user_impact(rows, adjusted)
-
-    data_status = "ok" if rows else "no_data"
-    if rows:
+        counts = impact["counts"]
+        classified = counts["benefited"] + counts["degraded"] + counts["unchanged"]
+        if not impact["per_ue"]:
+            data_status = "insufficient_data"
+            notices.append("采样缺少有效 user_id，无法按 UE 分析影响")
+        elif classified == 0:
+            details = list(impact["per_ue"].values())
+            min_n = impact["min_samples"]
+            all_short = all(
+                d["sample_count"]["before"] < min_n or d["sample_count"]["after"] < min_n
+                for d in details
+            )
+            all_no_metric = all(d.get("reason") == "前后均缺少可比较指标" for d in details)
+            if all_short or all_no_metric:
+                data_status = "insufficient_data"
+                notices.append(
+                    f"所有 UE 样本不足（最低要求每 UE 前后各 {min_n} 条），无法判定用户影响"
+                    if all_short else "前后均缺少可比较指标，无法判定用户影响"
+                )
+            else:
+                data_status = "ok"
+        else:
+            data_status = "ok"
         reply = (f"{ap_norm} 同基线仿真用户影响：受益 {len(impact['benefited_ues'])}，"
                  f"受损 {len(impact['degraded_ues'])}，未知 {len(impact['unknown_ues'])}，"
                  f"未变化 {len(impact['unchanged_ues'])}。")
-    else:
-        reply = f"{ap_norm} 在 {win_start} ~ {win_end} 没有采样，无法输出用户影响。"
+        if data_status == "insufficient_data":
+            reply += f" 数据不足：{notices[-1]}。"
 
     return {
         "reply": reply,

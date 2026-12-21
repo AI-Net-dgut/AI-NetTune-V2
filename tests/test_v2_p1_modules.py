@@ -13,7 +13,7 @@ from agent_v2.case_repository import (
 )
 from agent_v2.plan_simulation import simulate_plan_candidates
 from agent_v2.statistics import compare_windows, compute_metric_stats
-from agent_v2.user_impact import classify_user_impact
+from agent_v2.user_impact import analyze_user_impact, classify_user_impact
 
 
 def make_rows(n, ap="AP-01", user="UE-01", rsrp=-100.0, sinr=2.0, thr=50.0,
@@ -55,6 +55,32 @@ class TestStatistics(unittest.TestCase):
         self.assertEqual(rsrp["median_delta"], 10.0)
         self.assertEqual(result["method"]["quantile_method"], "linear")
 
+    def test_rows_with_all_missing_metric_are_insufficient_data(self):
+        current = make_rows(4, rsrp=None)
+        baseline = make_rows(4, rsrp=None)
+        with patch("main.filter_rows", side_effect=[current, baseline]), \
+             patch("main._network_data_range", return_value={
+                 "start": "2026-01-01 00:00:00", "end": "2026-01-30 23:59:59"}):
+            result = compare_windows(
+                "校园", "2026-01-03 09:00:00", "2026-01-03 10:00:00",
+                "2026-01-03 07:00:00", "2026-01-03 08:00:00", metric="rsrp")
+        self.assertEqual(result["data_status"], "insufficient_data")
+        self.assertEqual(result["current_window"]["sample_count"], 4)
+        self.assertIsNone(result["comparison"]["rsrp"]["mean_delta"])
+        self.assertIn("缺少有效值", result["range_notice"])
+
+    def test_scenario_without_samples_reports_coverage(self):
+        with patch("main.filter_rows", return_value=[]), \
+             patch("main._network_data_range", return_value={
+                 "start": "2026-01-01 00:00:00", "end": "2026-01-30 23:59:59"}), \
+             patch("main._DATA_SCENARIOS", ("校园",)):
+            result = compare_windows(
+                "商场", "2026-01-03 09:00:00", "2026-01-03 10:00:00",
+                "2026-01-03 07:00:00", "2026-01-03 08:00:00")
+        self.assertEqual(result["data_status"], "no_data")
+        self.assertIn("当前没有采样数据", result["range_notice"])
+        self.assertIn("校园", result["range_notice"])
+
 
 class TestPlanSimulation(unittest.TestCase):
     def test_ranking_is_deterministic_and_invalid_rejected(self):
@@ -84,12 +110,26 @@ class TestPlanSimulation(unittest.TestCase):
         self.assertIn("tilt", first["rejected"][0]["error"])
 
     def test_no_samples_returns_no_data(self):
-        with patch("main.filter_rows", return_value=[]):
+        with patch("main.filter_rows", return_value=[]), \
+             patch("main._network_data_range", return_value={
+                 "start": "2026-01-01 00:00:00", "end": "2026-01-30 23:59:59"}):
             result = simulate_plan_candidates(
                 "校园", "AP-01", [{"parameters": {"tilt": 5.0}}],
                 "2026-01-03 09:00:00", "2026-01-03 10:00:00")
         self.assertEqual(result["data_status"], "no_data")
         self.assertEqual(result["ranking"], [])
+
+    def test_rows_without_modeled_metrics_are_insufficient_data(self):
+        rows = make_rows(5, rsrp=None, prb=None)
+        with patch("main.filter_rows", return_value=rows), \
+             patch("main._network_data_range", return_value={
+                 "start": "2026-01-01 00:00:00", "end": "2026-01-30 23:59:59"}):
+            result = simulate_plan_candidates(
+                "校园", "AP-01", [{"parameters": {"tilt": 5.0}}],
+                "2026-01-03 09:00:00", "2026-01-03 10:00:00")
+        self.assertEqual(result["data_status"], "insufficient_data")
+        self.assertEqual(result["ranking"], [])
+        self.assertIn("缺少 rsrp/prb_usage", result["range_notice"])
 
 
 class TestUserImpact(unittest.TestCase):
@@ -122,6 +162,30 @@ class TestUserImpact(unittest.TestCase):
         result = classify_user_impact(before, after)
         self.assertEqual(result["unknown_ues"], ["UE-05"])
         self.assertIn("冲突", result["per_ue"]["UE-05"]["reason"])
+
+    def test_all_ue_short_samples_are_insufficient_data(self):
+        rows = make_rows(2, user="UE-01")
+        with patch("main.filter_rows", return_value=rows), \
+             patch("main._network_data_range", return_value={
+                 "start": "2026-01-01 00:00:00", "end": "2026-01-30 23:59:59"}):
+            result = analyze_user_impact(
+                "校园", "AP-01", {"tilt": 5.0},
+                "2026-01-03 09:00:00", "2026-01-03 10:00:00")
+        self.assertEqual(result["data_status"], "insufficient_data")
+        self.assertEqual(result["counts"]["unknown"], 1)
+        self.assertIn("样本不足", result["range_notice"])
+
+    def test_rows_without_user_id_are_insufficient_data(self):
+        rows = make_rows(5, user="")
+        with patch("main.filter_rows", return_value=rows), \
+             patch("main._network_data_range", return_value={
+                 "start": "2026-01-01 00:00:00", "end": "2026-01-30 23:59:59"}):
+            result = analyze_user_impact(
+                "校园", "AP-01", {"tilt": 5.0},
+                "2026-01-03 09:00:00", "2026-01-03 10:00:00")
+        self.assertEqual(result["data_status"], "insufficient_data")
+        self.assertEqual(result["per_ue"], {})
+        self.assertIn("user_id", result["range_notice"])
 
 
 class TestCaseRepository(unittest.TestCase):
