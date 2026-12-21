@@ -82,7 +82,7 @@ python scripts/check_prophet.py --json
 
 ## 5. 当前验收基线
 
-- 单元测试：`tests.test_v2_api`、`tests.test_agent_v2`、`tests.test_orchestrator`、`tests.test_evidence`、`tests.test_llm_planner_evidence`、`tests.test_answer_validator`、`tests.test_metric_validator`、`tests.test_window_validator`、`tests.test_retry`、`tests.test_tool_window_fields`、`tests.test_v2_backend_extensions`、`tests.test_v2_p1_modules`、`tests.test_v2_p2_tools` 共 135 项通过（另 `tests/test_heatmap_spatial.py` 7 项独立通过）。
+- 单元测试：合并远端 `v2repo/main` 后，V2 相关 19 个测试模块（含 `test_v2_api`、`test_orchestrator`、`test_window_validator`、`test_v2_p1_modules`、`test_v2_p2_tools`、`test_v2_citation_retry`、`test_v2_joint_validation`、`test_v2_range_feedback`、`test_v2_scope`、`test_timeout_budget`）共 180 项通过；另 `tests/test_heatmap_spatial.py` 7 项独立通过。
 - 工具注册：默认 registry 15 个工具，其中只读白名单 10 个：`query_kpi`、`fault_diagnosis`、`run_registered_test`、`compare_windows`、`simulate_plan_candidates`、`analyze_user_impact`、`retrieve_cases`、`query_spectrum`、`get_topology`、`get_heatmap`；写工具 `save_case`、`review_case` 不对聊天接口开放。
 - 窗口校验：单窗口工具覆盖 `query_kpi`、`fault_diagnosis`、`query_spectrum`、`get_topology`、`get_heatmap`、`run_registered_test`、`simulate_plan_candidates`、`analyze_user_impact`；`compare_windows` 走双窗口规则（当前窗口 + 显式/推断基准窗口），真实数据独立冒烟均通过。`retrieve_cases` 仅作历史参考线索，需搭配当前窗口证据。
 - 数据覆盖/异常返回：场景无采样返回 `data_status=no_data` 并在 `range_notice` 写明实际覆盖场景；采样行存在但指标全缺失（`compare_windows` / `simulate_plan_candidates`）或所有 UE 样本不足/无 `user_id`（`analyze_user_impact`）返回 `data_status=insufficient_data`，不得进入有效排名或用户影响结论。
