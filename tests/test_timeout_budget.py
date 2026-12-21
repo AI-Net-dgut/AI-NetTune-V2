@@ -78,6 +78,6 @@ def test_model_timeout_keeps_user_trend_series_and_fixed_goal():
 def test_release_marker_matches_backend_and_built_frontend():
     data = m.health()['data']
     root = Path(__file__).resolve().parents[1]
-    marker = re.search(r'<meta name="nettune-release" content="([^"]+)"', (root/'frontend/index.html').read_text()).group(1)
-    assert marker == data['release'] == 'evidence-v81-20261106'
+    marker = re.search(r'<meta name="nettune-release" content="([^"]+)"', (root/'frontend/index.html').read_text(encoding='utf-8')).group(1)
+    assert marker == data['release'] == 'ai-nettune-v1-20261221'
     assert all(data['features'].values())

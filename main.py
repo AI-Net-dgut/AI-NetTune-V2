@@ -330,7 +330,7 @@ def data_status():
     }
     return {
         "ok": bool(net["rows"]) and bool(spec["rows"]),
-        "release": "evidence-v81-20261106",
+        "release": "ai-nettune-v1-20261221",
         "features": {"object_grounding": True, "user_trends": True, "llm_request_budget": True, "cause_evidence_charts": True},
         "data_dir": str(DATA_DIR),
         "network": net,
