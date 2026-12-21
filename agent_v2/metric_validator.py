@@ -1,6 +1,7 @@
 """按引用、来源、窗口和统计口径核对网络指标。"""
 import re
 from .claim_scope import claim_scope
+from .extended_metrics import extra_checks
 from decimal import Decimal, InvalidOperation
 
 _UNITS = {"RSRP": "dBm", "SINR": "dB", "吞吐量": "Mbps", "PRB": "%"}
@@ -126,7 +127,11 @@ def check_metrics(answer, evidence):
     all_ids = set(_REF.findall(answer))
     issues, checks = [], []
     for sentence in re.split(r"[。！？!?；;\n]|(?<!\d)\.(?!\d)", answer.replace("**", "")):
-        sentence_ids = set(_REF.findall(sentence)) or (all_ids if len(all_ids) == 1 else set())
+        explicit = set(_REF.findall(sentence))
+        extra, problems = extra_checks(sentence, explicit, records)
+        checks.extend(extra)
+        issues.extend(problems)
+        sentence_ids = explicit or (all_ids if len(all_ids) == 1 else set())
         for match in _VALUE.finditer(sentence):
             metric = match["metric"].upper()
             number = Decimal(match["number"].replace("−", "-"))
