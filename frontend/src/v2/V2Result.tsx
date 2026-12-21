@@ -2,6 +2,7 @@ import type {
   V2Cause,
   V2Coverage,
   V2DataQuality,
+  V2Evidence,
   V2Hypothesis,
   V2Response,
 } from "./contract";
@@ -196,6 +197,32 @@ function CoverageDetails({ coverage }: { coverage?: V2Coverage }) {
   );
 }
 
+function EvidenceSources({ evidence }: { evidence: V2Evidence[] }) {
+  const readable = evidence.filter(item => item.cited && (item.title || item.summary));
+  if (readable.length === 0) return null;
+  return (
+    <details className="ain-ai-details ain-v2-evidence">
+      <summary>查看证据来源（{readable.length}）</summary>
+      <ul className="ain-v2-evidence-list">
+        {readable.map(item => (
+          <li key={item.id} className="ain-v2-evidence-item">
+            <strong>{item.title || item.tool}</strong>
+            {item.summary && <p>{item.summary}</p>}
+            {item.targets && item.targets.length > 0 && (
+              <p className="ain-v2-note">
+                对象：{item.targets
+                  .map(target => [target.object_id, target.metric].filter(Boolean).join(" "))
+                  .filter(Boolean)
+                  .join("、")}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function ExtraSections({ sections }: { sections: { title: string; text: string }[] }) {
   if (sections.length === 0) return null;
   return (
@@ -286,7 +313,9 @@ export default function V2Result({
   const hasCheckedNumbers = allFacts.length > 0;
   const checkLabel = data.retry_count > 0
     ? "自动修订后核对"
-    : hasCheckedNumbers ? "数字已核对" : "已核对";
+    : hasCheckedNumbers
+      ? "数字已核对"
+      : validation?.metrics?.status === "not_checked" ? "未核对" : "已核对";
   const sourceLabel = validation?.ok ? `AI 深度研判 · ${checkLabel}` : "AI 深度研判";
   const extras = hasVerdict ? [] : [
     ...(hasCheckedNumbers ? [] : digest.basis ? [{ title: "判断依据", text: digest.basis }] : []),
@@ -351,6 +380,7 @@ export default function V2Result({
         <HypothesisList hypotheses={data.hypotheses ?? []} />
       )}
       <CoverageDetails coverage={presentation?.coverage} />
+      <EvidenceSources evidence={data.evidence} />
       <ExtraSections sections={extras} />
       {showAnswerDetails && (
         <details className="ain-ai-details ain-v2-extra">

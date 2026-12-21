@@ -1,4 +1,4 @@
-import type { V2Recommendation } from "./contract";
+import type { V2PlanCandidate, V2Recommendation } from "./contract";
 import type { V2AnalysisView } from "./useV2Analysis";
 import { digestAnswer } from "./presentation";
 import { ReplyText } from "../chat/AnalysisNarrative";
@@ -37,6 +37,59 @@ function RecommendationList({ recommendations }: { recommendations: V2Recommenda
             </li>
           ))}
         </ul>
+      </section>
+    </div>
+  );
+}
+
+function PlanCandidates({ plans }: { plans: V2PlanCandidate[] }) {
+  return (
+    <div className="ain-diagnosis-sections">
+      <section className="ain-diagnosis-section is-action" aria-labelledby="ain-v2-plan-candidates-title">
+        <h4 id="ain-v2-plan-candidates-title">候选方案</h4>
+        <ul className="ain-v2-recommendations">
+          {plans.map(plan => (
+            <li key={plan.id} className="ain-v2-recommendation">
+              <h5>
+                {plan.name || plan.id}
+                {plan.target_ap && (
+                  <span className="ain-v2-badge" data-tone="info">{plan.target_ap}</span>
+                )}
+              </h5>
+              {plan.parameters.length > 0 && (
+                <ul className="ain-v2-plan-list">
+                  {plan.parameters.map((parameter, index) => (
+                    <li key={index}>
+                      {parameter.name}：{parameter.current || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
+                      {" → "}
+                      {parameter.suggested || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {plan.effects.length > 0 && (
+                <ul className="ain-v2-plan-list">
+                  {plan.effects.map((effect, index) => (
+                    <li key={index}>
+                      {effect.metric}：{effect.before || "—"}{effect.unit ? ` ${effect.unit}` : ""}
+                      {" → "}
+                      {effect.after || "—"}{effect.unit ? ` ${effect.unit}` : ""}
+                      {effect.delta ? `（变化 ${effect.delta}${effect.unit ? ` ${effect.unit}` : ""}）` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {plan.rationale && <p>{plan.rationale}</p>}
+              {plan.prerequisites.length > 0 && (
+                <p className="ain-v2-note"><strong>前提：</strong>{plan.prerequisites.join("；")}</p>
+              )}
+              {plan.risks.length > 0 && (
+                <p className="ain-v2-note"><strong>风险：</strong>{plan.risks.join("；")}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p className="ain-v2-note">以上为后端返回的结构化候选方案；参数调整与仿真交互仍请使用标准分析。</p>
       </section>
     </div>
   );
@@ -86,32 +139,38 @@ export default function V2Plan({
   }
 
   const presentation = data.presentation;
+  const absentReason = data.plan_absent_reason || presentation?.plan_absent_reason || "";
+  const structuredPlans = data.plans ?? [];
   const hasStructuredRecommendations = Boolean(
-    presentation
-    && (presentation.recommendations !== undefined || presentation.plan_absent_reason !== undefined),
+    structuredPlans.length > 0
+    || Boolean(absentReason)
+    || (presentation && presentation.recommendations !== undefined),
   );
-  if (hasStructuredRecommendations && presentation) {
-    const recommendations = presentation.recommendations ?? [];
+  if (hasStructuredRecommendations) {
+    const recommendations = presentation?.recommendations ?? [];
+    const showAbsence = structuredPlans.length === 0 && recommendations.length === 0;
     return (
       <section className="ain-v2-plan" aria-label="处理建议与效果">
-        {recommendations.length > 0 ? (
+        {structuredPlans.length > 0 && <PlanCandidates plans={structuredPlans} />}
+        {recommendations.length > 0 && (
           <>
             <RecommendationList recommendations={recommendations} />
             <p className="ain-v2-note">
               以上为深度分析的结构化建议；需要候选方案参数对比和仿真交互时，请切换到标准分析。
             </p>
           </>
-        ) : (
+        )}
+        {showAbsence && (
           <div className="ain-diagnosis-sections">
             <section className="ain-diagnosis-section is-action">
               <h4>处理建议与效果</h4>
               <p className="ain-v2-note">
-                {presentation.plan_absent_reason || "本次深度分析未生成处理方案。"}
+                {absentReason || "本次深度分析未生成处理方案。"}
               </p>
             </section>
           </div>
         )}
-        <LimitationList limitations={presentation.limitations ?? []} />
+        <LimitationList limitations={presentation?.limitations ?? []} />
         <SwitchToStandard onSwitchToV1={onSwitchToV1} />
       </section>
     );

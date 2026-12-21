@@ -280,7 +280,7 @@
 3. 再补 `plans` 与 `charts`，切换到 V1 的方案组件和证据图。
 4. 最后加 `include_debug`，把步骤、假设原始记录、校验明细和版本移出默认响应，同时迁移验收脚本。
 
-前端进展（2026-12-21）：第 2 步的可选适配层已完成。`data.presentation` 中的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`plan_absent_reason`、`data_quality`、`coverage` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回 `presentation` 时行为不变。`evidence.title/summary` 可读来源、`plans` 与 `charts` 尚未接入，等待后端提供。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
+前端进展（2026-12-21 更新）：可选适配层已完成并合并（PR #7）。`data.presentation` 的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`data_quality`、`coverage`，以及顶层 `plans`、`charts`、`plan_absent_reason`、`evidence.title/summary/window/data_status/targets` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回新字段时行为不变。前端已接入数据不足状态（`insufficient_data`：状态显示“证据不足”、来源标注“未核对”）、可读证据折叠展示（仅有 `title`/`summary` 且被引用时）、`plans` 只读展示，以及当前窗口 V1 图表复用（不发起新查询）。`data.charts` 尚未渲染，方案参数编辑与仿真交互仍待第二阶段。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
 
 长期可以统一到一个响应契约：在 `/api/agent/chat` 增加 `analysis_mode="deep"`，返回同一份“V1 结构化结果 + `presentation`”，前端无需区分两套数据模型。短期不建议前端同时请求 V1 和 V2 再拼结果：会有双倍时延、模型结论不一致和证据编号/窗口口径不一致的风险。
 
@@ -314,3 +314,12 @@
 - 最终回答约束为一句话只写一个对象、一个指标、一个来源；或让指标校验器支持同句多对象数值绑定。否则多 AP 的正常回答会被误判为编造数据。
 - 最终回答不要主动输出 `data_range` / 数据覆盖起止日期；如果模型仍输出，重试逻辑应能修订这类纯格式/范围提示，而不是直接返回 40901。
 - 前端在 40901 时只能隐藏回答并让用户手动切换标准分析，无法通过展示层修复。此问题未解决前，“V2 回答较 V1 有提升”不能成立为稳定结论；只能判断“V2 成功返回时的信息组织更清晰”。
+
+### 2026-12-21 20:30 复测（main `269c07a` + `b9cd1bc`）
+
+用同一请求参数在已包含多 AP 绑定修复的最新 `main` 上复测：
+
+- 请求：同上述问题与窗口。
+- 返回：HTTP 200、`code=40901`、`data.status=validation_failed`、`data.answer=null`、`retry_count=0`、`tool_calls=4`（`fault_diagnosis`、`run_registered_test`×2、`simulate_plan_candidates`）。
+- AP-03 的 RSRP/SINR/PRB 已按对象核对通过，说明同句多 AP 已拆分为分对象校验；但 AP-01、AP-02 的数值在证据中找不到同口径值，仍校验失败。
+- 当前失败点还包括：E004（`simulate_plan_candidates`）的吞吐量/RSRP/SINR 等指标被判“缺少同句、同对象的有效结构化证据”；回答写出数据范围 `2026-01-01 00:00:00` 至 `2026-01-30 23:59:00`，与同句 E001 的 `data_range`（`2026-01-01 00:00:00` 至 `2026-01-07 23:59:00`）不一致；`retry_count=0`，本轮未触发修订。
