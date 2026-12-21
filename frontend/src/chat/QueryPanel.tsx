@@ -19,6 +19,11 @@ import { sameQueryScope } from "./diagnosisModel";
 import { hasHistoryTimeHint } from "../replay/historyQuestion";
 import { needsFutureForecast } from "../replay/analysisSnapshot";
 import TimeSelectionGuide from "../replay/TimeSelectionGuide";
+import V2Diagnosis from "../v2/V2Diagnosis";
+import V2Plan from "../v2/V2Plan";
+import { V2_EXAMPLES } from "../v2/examples";
+import { resultStatus } from "../v2/presentation";
+import type { AnalysisMode, V2AnalysisView } from "../v2/useV2Analysis";
 import "./QueryPanel.css";
 
 const EXAMPLES = [
@@ -38,13 +43,19 @@ const FORECAST_EXAMPLES = [
   { label: "不确定性", hint: "说明不确定性及补充证据", question: "所选预测风险有哪些不确定性，还需要补充哪些证据" },
 ];
 
-export default function QueryPanel({ query, scenario, window: scopeWindow, disabled, data,
+export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2Available, v2UnavailableReason = "",
+  query, scenario, window: scopeWindow, disabled, data,
   spatial = null, spatialPending = false, spatialError = "", onSpatialRetry = () => {}, focusedApId = null,
   dataLoading = false, dataError = "", replay, onSubmitAnalysis, referenceControls, analysisNotice = "",
   onOpenForecast, forecastDisabled = false, forecastLabel = "查看未来风险", forecastAlertCount = 0, forecastResultTime, forecastReview,
   forecastContext, forecastPending = false, onForecastQuestion, onLeaveForecast,
   prefillQuestion = "",
 }: {
+  analysisMode: AnalysisMode;
+  onAnalysisModeChange: (mode: AnalysisMode) => void;
+  v2: V2AnalysisView;
+  v2Available: boolean;
+  v2UnavailableReason?: string;
   query: ReturnType<typeof useNetworkQuery>; scenario: string; window?: QueryScope; disabled: boolean;
   data: DashboardData | null; spatial?: SpatialMapData | null; spatialPending?: boolean; spatialError?: string;
   onSpatialRetry?: () => void; focusedApId?: string | null;
@@ -80,6 +91,10 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
   const managementRef = useRef<ManagementHandle>(null);
   const followingLive = replay?.mode ? replay.mode === "live" : Boolean(replay?.playing);
   const historical = replay?.mode === "history";
+  const v2Mode = analysisMode === "v2" && !forecastMode;
+  const activePending = v2Mode ? v2.pending : query.pending;
+  const activeError = v2Mode ? v2.error : query.error;
+  const v2ResultStatus = v2.result ? resultStatus(v2.result) : null;
   const busy = disabled || query.pending || followingLive;
   const currentEmpty = replay?.hasCurrentData === false;
   const result = forecastMode ? null : query.result;
@@ -92,17 +107,49 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
   const userMismatch = Boolean(userResult && scope && !sameQueryScope(userResult.scope, scope));
   const currentEvidenceSelection = evidenceSelection?.diagnosisId === query.diagnosisId && evidenceSelection?.requestId === query.requestId ? evidenceSelection : null;
   const dataStatus = dataLoading ? "数据加载中" : dataError ? "数据加载失败" : !data ? "当前范围暂无数据" : replay && !data.metrics.length ? "当前时刻暂无采样" : "";
-  const status = forecastMode ? forecastPending ? "预测研判中…" : "预测风险研判" : dataStatus || (query.pending ? "正在分析" : currentEmpty ? "当前窗口暂无采样" : followingLive ? "实时跟随" : query.error ? "请求失败" : result ? "已返回" : historical ? "历史回顾，可提问" : replay ? "已固定，可提问" : "等待提问");
+  const v2Status = v2.pending ? "深度分析中…" : v2.error ? "深度分析未完成" : v2ResultStatus ? `深度分析 · ${v2ResultStatus.label}` : "深度分析";
+  const status = forecastMode ? forecastPending ? "预测研判中…" : "预测风险研判" : dataStatus || (v2Mode ? v2Status : query.pending ? "正在分析" : currentEmpty ? "当前窗口暂无采样" : followingLive ? "实时跟随" : query.error ? "请求失败" : result ? "已返回" : historical ? "历史回顾，可提问" : replay ? "已固定，可提问" : "等待提问");
   const diagnosisQuestion = query.diagnosisQuestion || (result === analysis ? query.question : "");
 
   const questionTime = Boolean(replay?.canAnalyzeQuestionTime && (hasHistoryTimeHint(draft) || needsFutureForecast(draft)));
   // 跟随当前时不再禁用发送：点击发送会自动固定当前时刻（见 WorkbenchPage.submitAnalysis）
-  const sendBlocked = forecastMode ? forecastPending || !onForecastQuestion : (disabled && !questionTime) || dataLoading || Boolean(dataError) || query.pending;
+  const sendBlocked = forecastMode
+    ? forecastPending || !onForecastQuestion
+    : v2Mode
+      ? disabled || dataLoading || Boolean(dataError) || v2.pending
+      : (disabled && !questionTime) || dataLoading || Boolean(dataError) || query.pending;
+  const statusTone = activeError || dataError
+    ? "error"
+    : activePending || dataLoading
+      ? "info"
+      : v2Mode && v2ResultStatus && v2ResultStatus.tone !== "success"
+        ? v2ResultStatus.tone
+        : "neutral";
+  const exampleList = forecastMode ? FORECAST_EXAMPLES : v2Mode ? V2_EXAMPLES : EXAMPLES;
 
   function send(message = draft, preserveDiagnosis = false, retry = false) {
     if (forecastMode) {
       if (!message.trim() || forecastPending) return;
       setSendNotice(onForecastQuestion ? onForecastQuestion(message.trim()) : '当前预测仅支持查看，请先切换到现存分析后再提问。');
+      return;
+    }
+    if (v2Mode) {
+      if (!message.trim() || disabled || dataLoading || dataError || v2.pending) return;
+      if (currentEmpty) {
+        setSendNotice("当前统计窗口暂无采样，暂不能发起深度分析；请调整范围后重试。");
+        return;
+      }
+      if (historical) {
+        setSendNotice("历史回顾模式继续使用标准分析，请切换回标准分析。");
+        return;
+      }
+      if (needsFutureForecast(message)) {
+        setSendNotice("深度分析暂不支持未来预测问题；请使用标准分析。");
+        return;
+      }
+      setSendNotice("");
+      setEvidenceSelection(null);
+      if (onSubmitAnalysis) void onSubmitAnalysis(message, false, false);
       return;
     }
     const explicitTime = Boolean(replay?.canAnalyzeQuestionTime && (hasHistoryTimeHint(message) || needsFutureForecast(message)) && !preserveDiagnosis && !retry);
@@ -125,7 +172,7 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
     send(`${scenario}的${type === "heatmap" ? "信号热力图" : "拓扑连接关系"}`, true);
   }
 
-  const diagnosisContent = (
+  const v1DiagnosisContent = (
       <section className="ain-ai-diagnosis-column" aria-labelledby="ain-ai-diagnosis-title">
         <div className={`ain-ai-column-heading${workspace && forecastMode ? " ain-visually-hidden" : ""}`}><h3 id="ain-ai-diagnosis-title" className={workspace ? "ain-visually-hidden" : undefined}>问题研判与证据</h3>
           {/* 状态徽标按后端 current_state 分档：窗口内出现过异常 ≠ 此刻仍在故障，
@@ -249,7 +296,7 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
 
       </section>
   );
-  const planContent = (<>
+  const v1PlanContent = (<>
 {!forecastMode && (data && (analysis || (!query.pending && !query.error && result)) ? <ManagementModule key={`${data.generatedAt}-${query.diagnosisId}`} ref={managementRef} data={data}
         diagnosis={null} chatDiagnosis={diagnosis} focusedApId={focusedApId} disabled={busy} plans={analysisMismatch ? [] : analysis?.plans ?? result?.plans}
         userAssessment={analysisMismatch ? undefined : (analysis?.userAssessment ?? result?.userAssessment)}
@@ -257,6 +304,12 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
         sourceQuestion={diagnosisQuestion || query.question} pending={query.pending} archiveParentId={query.archiveId} />
         : <section className="ain-ai-management-empty" aria-label="处理建议与效果"><h3>处理建议与效果</h3><p>{query.pending ? "正在研判本次问题，方案将在结果返回后展示。" : query.error ? "本次研判未完成，请返回问题研判页重试。" : "本次回答未提供处理方案，可继续提问需要处理的异常及目标。"}</p></section>)}
   </>);
+  const diagnosisContent = v2Mode
+    ? <V2Diagnosis view={v2} onSwitchToV1={() => onAnalysisModeChange("v1")} />
+    : v1DiagnosisContent;
+  const planContent = v2Mode
+    ? <V2Plan view={v2} onSwitchToV1={() => onAnalysisModeChange("v1")} />
+    : v1PlanContent;
   return <div className="ain-ai-side">
     {/* 预测预警告警面板（用户要求）：放在「AI 网络助手」卡片**上方**的独立条，
         宽度等于整个右栏；长回答只在卡片内部滚动，告警入口始终留在顶部。
@@ -271,17 +324,29 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
         <strong>预测预警</strong>
         <span>{historical ? "历史回顾期间不提供未来预测" : forecastLabel}</span>
       </div>
-      <button type="button" className="ain-button" disabled={historical || forecastDisabled || query.pending || dataLoading || !onOpenForecast}
-        onClick={onOpenForecast} title={historical ? "历史查看期间不提供未来预测" : `查看频谱态势、未来风险及相关指标${forecastResultTime ? `；最近预测基准：${forecastResultTime}（北京时间），打开后更新` : "；尚未查询预测"}`}>{historical ? "历史不可用" : "查看未来风险"}</button>
+      <button type="button" className="ain-button" disabled={historical || forecastDisabled || activePending || dataLoading || !onOpenForecast}
+        onClick={onOpenForecast} title={historical ? "历史查看期间不提供未来预测" : v2Mode ? "预测预警仍使用标准分析，请先切换到标准分析" : `查看频谱态势、未来风险及相关指标${forecastResultTime ? `；最近预测基准：${forecastResultTime}（北京时间），打开后更新` : "；尚未查询预测"}`}>{historical ? "历史不可用" : "查看未来风险"}</button>
     </div>}
     <section className="ain-ai-panel ain-ai-v3 ain-feature-module" id="ain-ai-module" aria-labelledby="ain-ai-title">
     <header className="ain-ai-heading">
       <div className="ain-ai-heading-title"><span className="ain-ai-symbol" aria-hidden="true">AI</span>
-        <div><h2 id="ain-ai-title">AI 网络助手</h2><p>{workspace ? "在此提问，在工作区查看研判与方案" : "提问 → 原因与证据 → 处理方案 → 仿真效果对比"}</p></div></div>
+        <div><h2 id="ain-ai-title">AI 网络助手</h2><p>{v2Mode ? "深度分析：先查证再判断，展示结论、关键数据与原因限制" : workspace ? "在此提问，在工作区查看研判与方案" : "提问 → 原因与证据 → 处理方案 → 仿真效果对比"}</p></div></div>
       <div className="ain-ai-heading-actions">
-        <span className="ain-ai-status" data-tone={query.error || dataError ? "error" : query.pending || dataLoading ? "info" : "neutral"}>{status}</span>
+        <span className="ain-ai-status" data-tone={statusTone}>{status}</span>
       </div>
     </header>
+    {!forecastMode && <div className="ain-ai-mode-row">
+      <span className="ain-ai-mode-label">分析模式</span>
+      <div className="ain-ai-mode-switch" role="group" aria-label="分析模式">
+        <button type="button" className={!v2Mode ? "is-active" : undefined} aria-pressed={!v2Mode} disabled={activePending}
+          onClick={() => { setSendNotice(""); onAnalysisModeChange("v1"); }}>标准分析</button>
+        <button type="button" className={v2Mode ? "is-active" : undefined} aria-pressed={v2Mode} disabled={activePending || !v2Available}
+          title={v2Available ? "深度分析：先查证再判断（校园单窗口）" : v2UnavailableReason}
+          onClick={() => { setSendNotice(""); onAnalysisModeChange("v2"); }}>深度分析</button>
+      </div>
+      {v2Mode && <span className="ain-ai-mode-note">仅支持校园单窗口；历史回顾与预测请使用标准分析</span>}
+      {!v2Mode && !v2Available && v2UnavailableReason && <span className="ain-ai-mode-note">{v2UnavailableReason}</span>}
+    </div>}
     {forecastMode && <div className="ain-forecast-task-mode"><strong>当前任务：预测风险研判</strong>
       <div className="ain-forecast-task-actions">
         <button type="button" className="ain-button" onClick={onOpenForecast} disabled={forecastDisabled || query.pending || !onOpenForecast}
@@ -306,27 +371,27 @@ export default function QueryPanel({ query, scenario, window: scopeWindow, disab
     </div> : <p className="ain-ai-scope">分析范围：{scope ? scopeLabel(scope) : `${scenario} · 后端默认范围`}</p>}
     {!forecastMode && analysisNotice && <p className="ain-ai-warning" role="status">{analysisNotice}</p>}
 
-    <div className="ain-query-examples" aria-label={forecastMode ? "预测问题示例" : "问题示例"}>
-      {(forecastMode ? FORECAST_EXAMPLES : EXAMPLES).map(item => <button className="ain-query-example" key={item.label} type="button" disabled={forecastPending || query.pending || (historical && needsFutureForecast(item.question))}
-        onClick={() => { setSendNotice(""); setDraft(`${scenario}：${item.question}`); inputRef.current?.focus(); }}>
-        <strong>{item.label}</strong><span>{item.hint}{historical && needsFutureForecast(item.question) && <small className="ain-example-pending">历史不可用</small>}</span></button>)}
+    <div className="ain-query-examples" aria-label={forecastMode ? "预测问题示例" : v2Mode ? "深度分析问题示例" : "问题示例"}>
+      {exampleList.map(item => <button className="ain-query-example" key={item.label} type="button" disabled={forecastPending || activePending || (!v2Mode && historical && needsFutureForecast(item.question))}
+        onClick={() => { setSendNotice(""); setDraft(v2Mode ? item.question : `${scenario}：${item.question}`); inputRef.current?.focus(); }}>
+        <strong>{item.label}</strong><span>{item.hint}{!v2Mode && historical && needsFutureForecast(item.question) && <small className="ain-example-pending">历史不可用</small>}</span></button>)}
     </div>
     <form className="ain-query-form" onSubmit={event => { event.preventDefault(); send(); }}>
-      <div className="ain-query-composer"><textarea id="ain-question" ref={inputRef} rows={2} maxLength={500} value={draft} disabled={query.pending || forecastPending}
+      <div className="ain-query-composer"><textarea id="ain-question" ref={inputRef} rows={2} maxLength={v2Mode ? 1000 : 500} value={draft} disabled={activePending || forecastPending}
         aria-label={forecastMode ? "继续提问所选预测风险" : "输入你的网络问题"}
-        placeholder={forecastMode ? "例如：这条预测风险为什么会发生？有哪些预防方案？" : "分析异常及原因，给出处理方案并比较仿真预计效果。"}
+        placeholder={forecastMode ? "例如：这条预测风险为什么会发生？有哪些预防方案？" : v2Mode ? "例如：先看看校园整网信号指标，再判断是否存在故障。" : "分析异常及原因，给出处理方案并比较仿真预计效果。"}
         onChange={event => { setSendNotice(""); setDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 100)}px`; }} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault(); send();
           }
-        }} /><button type="submit" className="ain-button ain-primary" disabled={sendBlocked || (!forecastMode && currentEmpty && !questionTime) || !draft.trim()}>
-          {query.pending || forecastPending ? "分析中…" : "发送"}</button></div>
-      <div className="ain-query-input-meta"><span>{forecastMode ? "继续分析所选预测风险 · Ctrl / Cmd + Enter" : followingLive ? (replay?.canAnalyzeQuestionTime ? "历史时间或未来预测可直接发送；未来问题会固定查看时刻并打开预测。" : "可先编辑问题；固定当前时刻后发送，主时钟播放状态不变。") : "未来问题进入预测预警；点击示例填入后可编辑 · Ctrl / Cmd + Enter"}</span><span>{draft.length}/500</span></div>
+        }} /><button type="submit" className="ain-button ain-primary" disabled={sendBlocked || (!forecastMode && currentEmpty && (v2Mode || !questionTime)) || !draft.trim()}>
+          {activePending || forecastPending ? "分析中…" : "发送"}</button></div>
+      <div className="ain-query-input-meta"><span>{forecastMode ? "继续分析所选预测风险 · Ctrl / Cmd + Enter" : v2Mode ? "深度分析 · 校园单窗口 · Ctrl / Cmd + Enter" : followingLive ? (replay?.canAnalyzeQuestionTime ? "历史时间或未来预测可直接发送；未来问题会固定查看时刻并打开预测。" : "可先编辑问题；固定当前时刻后发送，主时钟播放状态不变。") : "未来问题进入预测预警；点击示例填入后可编辑 · Ctrl / Cmd + Enter"}</span><span>{draft.length}/{v2Mode ? 1000 : 500}</span></div>
     </form>
     {forecastMode && <p className="ain-forecast-task-note">本次提问针对所选预测风险；查看当前或历史问题，请先切换分析模式。</p>}
     {sendNotice && <p className="ain-ai-warning" role="status">{sendNotice}</p>}
-    {!forecastMode && currentEmpty && !disabled && !query.pending && <p className="ain-ai-note" role="status">当前窗口暂无采样，暂不能发起新分析；仍可查看及重试原截止时刻的分析。</p>}
-    {!forecastMode && disabled && !query.pending && <p className="ain-ai-note" role={dataError ? "alert" : "status"}>{dataLoading ? "正在读取历史数据，完成后固定时刻即可提问。" : dataError ? `${dataError}；请在顶部重载数据。` : "当前查看时刻暂无有效采样，请返回当前或查看已到达的历史数据。"}</p>}
+    {!forecastMode && currentEmpty && !disabled && !activePending && <p className="ain-ai-note" role="status">{v2Mode ? "当前窗口暂无采样，暂不能发起深度分析；请调整范围后重试。" : "当前窗口暂无采样，暂不能发起新分析；仍可查看及重试原截止时刻的分析。"}</p>}
+    {!forecastMode && disabled && !activePending && <p className="ain-ai-note" role={dataError ? "alert" : "status"}>{dataLoading ? "正在读取历史数据，完成后固定时刻即可提问。" : dataError ? `${dataError}；请在顶部重载数据。` : "当前查看时刻暂无有效采样，请返回当前或查看已到达的历史数据。"}</p>}
     {/* 提问说明放在卡片最下方，默认收起；精简版只留要点，详细方法见预测弹窗。 */}
     {forecastMode ? <details className="ain-question-time-settings"><summary>预测依据与提问说明</summary>
       {forecastContext && <p>参考历史：{forecastContext.result.history.start} — {forecastContext.result.history.end}（北京时间）</p>}

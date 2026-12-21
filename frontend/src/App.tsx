@@ -94,6 +94,12 @@ export default function App() {
           element={null}
         />
 
+        {/* 旧 V2 独立页入口已并入工作台；保留旧地址时直接回到工作台选择 V2 模式。 */}
+        <Route
+          path="/v2"
+          element={<Navigate to="/workbench" replace />}
+        />
+
         <Route
           path="/prediction"
           element={<Navigate to="/workbench" replace />}

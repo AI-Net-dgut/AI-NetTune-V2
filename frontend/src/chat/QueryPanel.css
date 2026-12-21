@@ -188,6 +188,24 @@
 .ain-ai-v3 .ain-map-explanation > summary { cursor: pointer; color: #3c79b2; }
 .ain-ai-v3 .ain-map-explanation p { margin-top: 3px; line-height: 1.5; }
 .ain-ai-v3 .ain-ai-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ain-ai-v3 .ain-ai-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin: 8px 0 2px; }
+.ain-ai-v3 .ain-ai-mode-label { color: var(--ain-text-muted); font-size: 11px; }
+.ain-ai-v3 .ain-ai-mode-switch {
+  display: inline-flex; gap: 2px; padding: 2px;
+  border: 1px solid var(--ain-border); border-radius: 7px; background: var(--ain-surface-sunken);
+}
+.ain-ai-v3 .ain-ai-mode-switch button {
+  padding: 3px 9px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--ain-text-muted); font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer;
+}
+.ain-ai-v3 .ain-ai-mode-switch button:hover:not(:disabled):not(.is-active) { color: var(--ain-link); background: var(--ain-info-bg); }
+.ain-ai-v3 .ain-ai-mode-switch button.is-active {
+  color: var(--ain-link); background: var(--ain-surface); font-weight: 700;
+  box-shadow: 0 1px 3px rgb(31 89 151 / 14%);
+}
+.ain-ai-v3 .ain-ai-mode-switch button:disabled { opacity: .5; cursor: default; }
+.ain-ai-v3 .ain-ai-mode-switch button:focus-visible { outline: 2px solid var(--ain-focus); outline-offset: 1px; }
+.ain-ai-v3 .ain-ai-mode-note { color: var(--ain-text-muted); font-size: 11px; line-height: 1.6; }
 /* 预测预警告警面板（用户要求）：放在「AI 网络助手」卡片上方的独立条，宽度＝整个右栏，
    比原先卡片内缩进时更宽；普通状态浅蓝、检出风险转红系；窄屏换行并让按钮占整行。 */
 .ain-app.ain-shell .ain-workbench .ain-ai-side .ain-forecast-alert { display: flex; flex: 0 0 auto; align-items: center; gap: 8px;

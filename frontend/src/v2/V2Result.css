@@ -1,0 +1,129 @@
+/* V2 结果嵌入工作台“问题研判”，结论卡与关键数据直接复用 V1 的 .ain-verdict / .ain-key-facts 样式。
+   过程、校验明细和版本信息不进入用户主界面。 */
+.ain-v2-result {
+  margin-top: 4px;
+  min-width: 0;
+}
+.ain-v2-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ain-v2-note {
+  margin: 8px 0 0;
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.ain-v2-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ain-v2-hypotheses {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ain-v2-hypothesis {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ain-border);
+  border-radius: 8px;
+  background: var(--ain-surface);
+}
+.ain-v2-hypothesis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.ain-v2-hypothesis-statement {
+  flex: 1 1 220px;
+  margin: 0;
+  color: var(--ain-text-strong);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ain-v2-more-facts {
+  margin-top: 8px;
+}
+.ain-v2-more-facts > summary {
+  color: var(--ain-link);
+  font-size: 11.5px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.ain-v2-more-facts .ain-key-facts-grid {
+  margin-top: 8px;
+}
+.ain-v2-extra {
+  margin-top: 12px;
+}
+.ain-v2-extra-section + .ain-v2-extra-section {
+  margin-top: 10px;
+}
+.ain-v2-extra-section h5 {
+  margin: 8px 0 3px;
+  color: var(--ain-text-strong);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ain-v2-plan {
+  margin-top: 4px;
+  min-width: 0;
+}
+.ain-v2-plan > h3 {
+  margin: 0 0 4px;
+  color: var(--ain-text-strong);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.ain-v2-plan-action {
+  margin-top: 12px;
+}
+.ain-v2-failure {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ain-error-border);
+  border-radius: 10px;
+  background: var(--ain-error-bg);
+}
+.ain-v2-failure strong {
+  color: var(--ain-error);
+  font-size: 13px;
+}
+.ain-v2-failure p {
+  margin: 4px 0 0;
+  color: var(--ain-text);
+}
+.ain-v2-failure-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 360px;
+  color: var(--ain-text-muted);
+  font-size: 11.5px;
+  text-align: right;
+}
+.ain-v2-failure-actions .ain-button {
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .ain-v2-failure {
+    flex-direction: column;
+  }
+  .ain-v2-failure-actions {
+    align-items: flex-start;
+    max-width: none;
+    text-align: left;
+  }
+}

@@ -1,6 +1,6 @@
-# 校园 V2 独立入口联调约定
+# 校园 V2 深度分析联调约定
 
-保留默认 V1 的 /api/agent/chat、现有图表、方案、历史会话和预测。仅在用户主动选择 V2、校园场景且选定一个时间窗口时调用新接口。由工具推断对比基准，不增加第二组输入。已发送的 V2 请求失败时，展示本次失败原因，允许用户主动切回 V1。
+保留默认 V1 的 /api/agent/chat、现有图表、方案、历史会话和预测。仅在用户主动选择“深度分析”、校园场景且选定一个时间窗口时调用新接口。由工具推断对比基准，不增加第二组输入。已发送的深度分析请求失败时，展示本次失败原因，允许用户主动切回“标准分析”。
 
 ## 请求
 
@@ -12,13 +12,17 @@
 
 ## 响应与交互
 
-请求结束后一次性返回。等待时显示“分析中”，不模拟实时工具进度。按纯文本渲染回答、假设和违规原因。
+请求结束后一次性返回。等待时显示“深度分析中”，不模拟实时工具进度。
 
-- HTTP 200 且 code 为 0、data.status 为 success 时展示 data.answer。沿用 data.evidence、data.versions、data.answer_validation 和 data.tool_calls。以 evidence.id 关联步骤。cited 表示引用关系，不代表整个回答通过。
-- HTTP 200 且 code 为 40901 时显示 data.answer_validation.violations，40902 表示步数耗尽。两者的 answer 均为 null。保留非零业务码的 data，避免通用请求封装提前抛错丢失校验信息。
-- HTTP 400 检查参数，502 检查执行服务，503 检查模型配置。允许 data 为空。
-- 下列四个新增字段均在 data 下。旧服务缺字段时隐藏对应面板。修订只改答案，不计入工具次数。retry_count 大于零表示尝试过修订，仅在成功返回时标记“已纠正”。
-- 假设按 superseded_by 区分已被替代的旧记录，supersedes_id 指向上一条。统计包含旧记录。pending 为待核查，supported 为支持，refuted 为反驳，inconclusive 为证据不足。verifiable 为 false 表示外部核查建议。evidence_id 为 null 时禁用证据跳转。工具执行成功与假设成立是两个独立状态。
+用户主界面只保留“研判结论、关键数据、原因判断与限制”。工具步骤、证据索引、假设原始记录、校验明细、版本信息不再进入主界面；它们仍保留在响应中用于验收和复现。关键数据暂取 `answer_validation.metrics.checks` 中已核对的数值，后续切换到后端补充的 `presentation.facts`。回答正文中的 `E001` 引用编号在展示时去掉，失败时只展示用户能理解的失败原因。详细字段需求见 [V2-backend-data-requirements.md](V2-backend-data-requirements.md)。
+
+为避免长篇回答与卡片重复，前端暂按 `【研判结论】/【判断依据】/【已核查假设】/【处理方案与仿真比较】/【限制说明】` 章节拆分 `answer`：结论留在研判页，判断依据由关键数据卡承担，假设由结构化假设记录承担，方案与限制说明移到“方案效果”页。没有章节标记时退化为“首段结论 + 折叠补充说明”。首屏关键数据优先展示当前假设指向的对象，其余数据折叠在“其余已核对数据”中。该处理是后端 `presentation` 到位前的过渡方案。
+
+- HTTP 200 且 code 为 0、data.status 为 success 时，主界面把 data.answer 作为“研判结论”，把 `answer_validation.metrics.checks` 中已核对的数值转成“关键数据”卡，并只展示 `hypotheses` 中未被替代的记录作为“原因判断与限制”。`evidence`、`steps`、`versions` 和 `answer_validation.window` 保留给验收/复现，不进入主界面。
+- HTTP 200 且 code 为 40901/40902 时 answer 为 null。前端不展示回答，只给出用户可理解的失败说明和“切换到标准分析”按钮；不展示违规原文，也不会自动切换分析方式。保留非零业务码的 data，避免通用请求封装提前抛错丢失校验信息。
+- HTTP 400 检查参数，502 检查执行服务，503 检查模型配置。允许 data 为空；界面只显示用户可理解的错误，不显示 `v2_main`、HTTP 状态码等开发排查信息。
+- 修订只改答案，不计入工具次数。成功且 retry_count 大于零时，结论卡显示“自动修订后核对”；`steps` 和 `initial_violations` 不进入主界面。
+- 假设按 superseded_by 区分已被替代的旧记录，supersedes_id 指向上一条。主界面排除 superseded_by 非空的旧记录。pending 为待核查，supported 为支持，refuted 为反驳，inconclusive 为证据不足。verifiable 为 false 时显示“需补充外部数据”。工具执行成功与假设成立仍是两个独立状态。
 
 ## data 新字段示例（节选）
 
