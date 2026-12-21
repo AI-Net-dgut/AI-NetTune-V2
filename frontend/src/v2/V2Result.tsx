@@ -1,22 +1,45 @@
-import type { V2Hypothesis, V2Response } from "./contract";
+import type {
+  V2Cause,
+  V2Coverage,
+  V2DataQuality,
+  V2Hypothesis,
+  V2Response,
+} from "./contract";
 import {
   activeHypotheses,
+  assessmentLabel,
+  assessmentTone,
+  causeStatusLabel,
+  causeStatusTone,
+  currentStateLabel,
+  dataQualityLabel,
   digestAnswer,
   hypothesisStatusLabel,
   hypothesisStatusTone,
   metricFacts,
+  presentationFacts,
   resultStatus,
   selectKeyFacts,
+  severityLabel,
+  stripEvidenceRefs,
+  verdictStatusLabel,
+  verdictTone,
   type MetricFact,
 } from "./presentation";
 import { ReplyText } from "../chat/AnalysisNarrative";
 import "./V2Result.css";
 
+function factTone(assessment: string | undefined): "danger" | "warning" | undefined {
+  if (assessment === "critical") return "danger";
+  if (assessment === "warning") return "warning";
+  return undefined;
+}
+
 function FactCards({ facts, label }: { facts: MetricFact[]; label: string }) {
   return (
     <ul className="ain-key-facts-grid" aria-label={label}>
       {facts.map(fact => (
-        <li key={fact.key} className="ain-key-fact">
+        <li key={fact.key} className="ain-key-fact" data-fact-tone={factTone(fact.assessment)}>
           <div className="ain-key-fact-label">
             {fact.object && <span className="ain-key-fact-object">{fact.object}</span>}
             <span>{fact.metric}</span>
@@ -27,8 +50,15 @@ function FactCards({ facts, label }: { facts: MetricFact[]; label: string }) {
           </div>
           <div className="ain-key-fact-foot">
             <span>{fact.detail}</span>
-            <span className="ain-key-fact-status">数值已核对</span>
+            {fact.assessment ? (
+              <span className="ain-key-fact-status" data-tone={assessmentTone(fact.assessment)}>
+                {assessmentLabel(fact.assessment)}
+              </span>
+            ) : (
+              <span className="ain-key-fact-status">数值已核对</span>
+            )}
           </div>
+          {fact.threshold && <p className="ain-v2-fact-threshold">{fact.threshold}</p>}
         </li>
       ))}
     </ul>
@@ -84,6 +114,85 @@ function HypothesisList({ hypotheses }: { hypotheses: V2Hypothesis[] }) {
         <p className="ain-v2-note">以上为基于当前窗口证据的判断，不等同于确认根因。</p>
       </section>
     </div>
+  );
+}
+
+function CauseList({ causes, limitations }: { causes: V2Cause[]; limitations: string[] }) {
+  if (causes.length === 0 && limitations.length === 0) return null;
+  return (
+    <div className="ain-diagnosis-sections">
+      <section className="ain-diagnosis-section is-reason" aria-labelledby="ain-v2-causes-title">
+        <h4 id="ain-v2-causes-title">原因判断与限制</h4>
+        {causes.length > 0 && (
+          <ul className="ain-v2-hypotheses">
+            {causes.map((cause, index) => (
+              <li key={`${cause.statement}-${index}`} className="ain-v2-hypothesis">
+                <div className="ain-v2-hypothesis-head">
+                  <p className="ain-v2-hypothesis-statement">
+                    {cause.statement || "未提供具体判断"}
+                  </p>
+                  <span className="ain-v2-badge" data-tone={causeStatusTone(cause.status)}>
+                    {causeStatusLabel(cause.status)}
+                  </span>
+                </div>
+                {cause.rationale && <p className="ain-v2-cause-rationale">{cause.rationale}</p>}
+                {cause.limitations.length > 0 && (
+                  <ul className="ain-v2-cause-limits">
+                    {cause.limitations.map((limitation, limitIndex) => (
+                      <li key={limitIndex}>{limitation}</li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {limitations.length > 0 && (
+          <ul className="ain-v2-limitations">
+            {limitations.map((limitation, index) => (
+              <li key={index}>{limitation}</li>
+            ))}
+          </ul>
+        )}
+        <p className="ain-v2-note">以上为基于当前窗口证据的判断，不等同于确认根因。</p>
+      </section>
+    </div>
+  );
+}
+
+function DataQualityNotice({ quality }: { quality?: V2DataQuality }) {
+  if (!quality) return null;
+  const hasIssue = Boolean(quality.range_notice) || (Boolean(quality.data_status) && quality.data_status !== "ok");
+  if (!hasIssue) return null;
+  const label = quality.data_status && quality.data_status !== "ok" ? dataQualityLabel(quality.data_status) : "";
+  return (
+    <p className="ain-v2-note ain-v2-data-quality" role="note">
+      {label}
+      {quality.range_notice && (
+        <>
+          {label ? "：" : ""}
+          {quality.range_notice}
+        </>
+      )}
+    </p>
+  );
+}
+
+function CoverageDetails({ coverage }: { coverage?: V2Coverage }) {
+  if (!coverage) return null;
+  const checked = coverage.checked.map(item => item.label || item.key).filter(Boolean);
+  const notChecked = coverage.not_checked.map(item => item.label || item.key).filter(Boolean);
+  if (checked.length === 0 && notChecked.length === 0) return null;
+  return (
+    <details className="ain-ai-details ain-v2-coverage">
+      <summary>本次核查范围</summary>
+      {checked.length > 0 && (
+        <p><strong>已核查</strong>：{checked.join("、")}</p>
+      )}
+      {notChecked.length > 0 && (
+        <p><strong>未核查</strong>：{notChecked.join("、")}</p>
+      )}
+    </details>
   );
 }
 
@@ -156,17 +265,30 @@ export default function V2Result({
   }
 
   const validation = data.answer_validation;
+  const presentation = data.presentation;
+  const verdict = presentation?.verdict;
   const digest = digestAnswer(data.answer);
-  const allFacts = metricFacts(validation);
+  const answerText = stripEvidenceRefs(data.answer ?? "");
+  const structuredFacts = presentationFacts(presentation);
+  const legacyFacts = metricFacts(validation);
+  const allFacts = structuredFacts.length > 0 ? structuredFacts : legacyFacts;
+  const structuredCauses = presentation?.causes ?? [];
+  const structuredLimitations = presentation?.limitations ?? [];
+  const useStructuredCauses = structuredCauses.length > 0 || structuredLimitations.length > 0;
   const active = activeHypotheses(data.hypotheses ?? []);
-  const selected = selectKeyFacts(allFacts, data.hypotheses, digest.conclusion);
+  const hasVerdict = Boolean(verdict && (verdict.label || verdict.summary || verdict.status));
+  const verdictTitle = verdict?.label
+    || (verdict?.status ? verdictStatusLabel(verdict.status) : "深度分析结论");
+  const selected = structuredFacts.length > 0
+    ? { primary: structuredFacts.slice(0, 6), rest: structuredFacts.slice(6) }
+    : selectKeyFacts(legacyFacts, data.hypotheses, digest.conclusion);
   const answer = digest.conclusion || "本次分析未返回可展示的结论。";
   const hasCheckedNumbers = allFacts.length > 0;
   const checkLabel = data.retry_count > 0
     ? "自动修订后核对"
     : hasCheckedNumbers ? "数字已核对" : "已核对";
   const sourceLabel = validation?.ok ? `AI 深度研判 · ${checkLabel}` : "AI 深度研判";
-  const extras = [
+  const extras = hasVerdict ? [] : [
     ...(hasCheckedNumbers ? [] : digest.basis ? [{ title: "判断依据", text: digest.basis }] : []),
     ...(active.length === 0 && digest.hypotheses ? [{ title: "假设说明", text: digest.hypotheses }] : []),
     ...digest.extras.map(section => ({
@@ -174,6 +296,10 @@ export default function V2Result({
       text: section.text,
     })),
   ];
+  const showAnswerDetails = hasVerdict
+    && Boolean(answerText)
+    && answerText !== (verdict?.summary ?? "")
+    && answerText !== (verdict?.label ?? "");
 
   return (
     <section className="ain-v2-result" aria-label="深度分析结果">
@@ -184,11 +310,54 @@ export default function V2Result({
             <span className="ain-verdict-source">{sourceLabel}</span>
           </div>
         </div>
-        <p className="ain-verdict-summary ain-v2-answer">{answer}</p>
+        {hasVerdict ? (
+          <>
+            <div className="ain-v2-verdict-head">
+              <h3 className="ain-v2-verdict-label">{verdictTitle}</h3>
+              {verdict?.label && verdict.status && (
+                <span className="ain-v2-badge" data-tone={verdictTone(verdict.status, verdict.severity)}>
+                  {verdictStatusLabel(verdict.status)}
+                </span>
+              )}
+            </div>
+            {(verdict?.severity || verdict?.current_state) && (
+              <div className="ain-v2-verdict-meta">
+                {verdict?.severity && (
+                  <span className="ain-v2-badge" data-tone="neutral">
+                    严重程度：{severityLabel(verdict.severity)}
+                  </span>
+                )}
+                {verdict?.current_state && (
+                  <span className="ain-v2-badge" data-tone="neutral">
+                    {currentStateLabel(verdict.current_state)}
+                  </span>
+                )}
+              </div>
+            )}
+            {verdict?.summary && verdict.summary !== verdict.label && (
+              <p className="ain-verdict-summary ain-v2-answer">{verdict.summary}</p>
+            )}
+            {verdict?.confidence_note && <p className="ain-v2-note">{verdict.confidence_note}</p>}
+          </>
+        ) : (
+          <p className="ain-verdict-summary ain-v2-answer">{answer}</p>
+        )}
         <KeyFacts primary={selected.primary} rest={selected.rest} total={allFacts.length} />
+        <DataQualityNotice quality={presentation?.data_quality} />
       </article>
-      <HypothesisList hypotheses={data.hypotheses ?? []} />
+      {useStructuredCauses ? (
+        <CauseList causes={structuredCauses} limitations={structuredLimitations} />
+      ) : (
+        <HypothesisList hypotheses={data.hypotheses ?? []} />
+      )}
+      <CoverageDetails coverage={presentation?.coverage} />
       <ExtraSections sections={extras} />
+      {showAnswerDetails && (
+        <details className="ain-ai-details ain-v2-extra">
+          <summary>查看模型详细说明</summary>
+          <ReplyText text={answerText} />
+        </details>
+      )}
     </section>
   );
 }

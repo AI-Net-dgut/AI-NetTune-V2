@@ -280,6 +280,8 @@
 3. 再补 `plans` 与 `charts`，切换到 V1 的方案组件和证据图。
 4. 最后加 `include_debug`，把步骤、假设原始记录、校验明细和版本移出默认响应，同时迁移验收脚本。
 
+前端进展（2026-12-21）：第 2 步的可选适配层已完成。`data.presentation` 中的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`plan_absent_reason`、`data_quality`、`coverage` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回 `presentation` 时行为不变。`evidence.title/summary` 可读来源、`plans` 与 `charts` 尚未接入，等待后端提供。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
+
 长期可以统一到一个响应契约：在 `/api/agent/chat` 增加 `analysis_mode="deep"`，返回同一份“V1 结构化结果 + `presentation`”，前端无需区分两套数据模型。短期不建议前端同时请求 V1 和 V2 再拼结果：会有双倍时延、模型结论不一致和证据编号/窗口口径不一致的风险。
 
 ## 7. 验收标准

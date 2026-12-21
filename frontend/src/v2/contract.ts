@@ -73,6 +73,98 @@ export interface V2AnswerValidation {
   metrics?: V2MetricsCheck;
 }
 
+export interface V2WindowRange {
+  start: string;
+  end: string;
+}
+
+export interface V2PresentationThreshold {
+  value: string;
+  operator: string;
+  label: string;
+}
+
+export interface V2PresentationFact {
+  id: string;
+  object_type: string;
+  object_id: string;
+  metric: string;
+  label: string;
+  value: string;
+  unit: string;
+  stat: string;
+  period: string;
+  window: V2WindowRange | null;
+  threshold: V2PresentationThreshold | null;
+  assessment: string;
+  sample_count: number | null;
+  evidence_ids: string[];
+  source_tool: string;
+}
+
+export interface V2Verdict {
+  status: string;
+  label: string;
+  target: string;
+  severity: string;
+  current_state: string;
+  summary: string;
+  confidence_note: string;
+}
+
+export interface V2Cause {
+  statement: string;
+  status: string;
+  rationale: string;
+  supporting_evidence_ids: string[];
+  against_evidence_ids: string[];
+  limitations: string[];
+}
+
+export interface V2Recommendation {
+  title: string;
+  detail: string;
+  targets: string[];
+  expected_effect: string;
+  risk: string;
+  evidence_ids: string[];
+  plan_id: string;
+}
+
+export interface V2DataQuality {
+  requested_window: V2WindowRange | null;
+  effective_window: V2WindowRange | null;
+  data_status: string;
+  range_notice: string;
+  sample_count: number | null;
+}
+
+export interface V2CoverageItem {
+  key: string;
+  label: string;
+}
+
+export interface V2Coverage {
+  checked: V2CoverageItem[];
+  not_checked: V2CoverageItem[];
+}
+
+/**
+ * 面向用户的结构化展示结果（后端补充清单中的可选 data.presentation）。
+ * 所有字段都按“缺失即回退现有字段”处理：旧服务不返回时保持 undefined，
+ * 页面继续使用 answer_validation.metrics.checks 与 hypotheses。
+ */
+export interface V2Presentation {
+  verdict?: V2Verdict;
+  facts?: V2PresentationFact[];
+  causes?: V2Cause[];
+  limitations?: string[];
+  recommendations?: V2Recommendation[];
+  plan_absent_reason?: string;
+  data_quality?: V2DataQuality;
+  coverage?: V2Coverage;
+}
+
 export interface V2Data {
   status: string;
   answer: string | null;
@@ -85,6 +177,7 @@ export interface V2Data {
   initial_violations?: string[];
   hypotheses?: V2Hypothesis[];
   hypothesis_summary?: V2HypothesisSummary | null;
+  presentation?: V2Presentation;
 }
 
 export interface V2Response {
@@ -266,6 +359,167 @@ function parseAnswerValidation(value: unknown): V2AnswerValidation | null {
   return validation;
 }
 
+function parseWindowRange(value: unknown): V2WindowRange | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const start = asString(source.start);
+  const end = asString(source.end);
+  return start || end ? { start, end } : null;
+}
+
+function parsePresentationVerdict(value: unknown): V2Verdict | undefined {
+  const source = asRecord(value);
+  if (!source) return undefined;
+  const verdict: V2Verdict = {
+    status: asString(source.status),
+    label: asString(source.label),
+    target: asString(source.target),
+    severity: asString(source.severity),
+    current_state: asString(source.current_state),
+    summary: asString(source.summary),
+    confidence_note: asString(source.confidence_note),
+  };
+  return Object.values(verdict).some(Boolean) ? verdict : undefined;
+}
+
+function parsePresentationThreshold(value: unknown): V2PresentationThreshold | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const threshold: V2PresentationThreshold = {
+    value: asText(source.value),
+    operator: asString(source.operator),
+    label: asString(source.label),
+  };
+  return Object.values(threshold).some(Boolean) ? threshold : null;
+}
+
+function parsePresentationFact(value: unknown, index: number): V2PresentationFact | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const valueText = asText(source.value);
+  const metric = asString(source.metric);
+  const label = asString(source.label);
+  if (!valueText && !metric && !label) return null;
+  return {
+    id: asString(source.id) || `F${index + 1}`,
+    object_type: asString(source.object_type),
+    object_id: asString(source.object_id),
+    metric,
+    label,
+    value: valueText,
+    unit: asString(source.unit),
+    stat: asString(source.stat),
+    period: asString(source.period),
+    window: parseWindowRange(source.window),
+    threshold: parsePresentationThreshold(source.threshold),
+    assessment: asString(source.assessment),
+    sample_count: asNumber(source.sample_count),
+    evidence_ids: asStrings(source.evidence_ids),
+    source_tool: asString(source.source_tool),
+  };
+}
+
+function parsePresentationCause(value: unknown): V2Cause | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const statement = asString(source.statement);
+  if (!statement) return null;
+  return {
+    statement,
+    status: asString(source.status),
+    rationale: asString(source.rationale),
+    supporting_evidence_ids: asStrings(source.supporting_evidence_ids),
+    against_evidence_ids: asStrings(source.against_evidence_ids),
+    limitations: asStrings(source.limitations),
+  };
+}
+
+function parsePresentationRecommendation(value: unknown): V2Recommendation | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const title = asString(source.title);
+  const detail = asString(source.detail);
+  if (!title && !detail) return null;
+  return {
+    title,
+    detail,
+    targets: asStrings(source.targets),
+    expected_effect: asString(source.expected_effect),
+    risk: asString(source.risk),
+    evidence_ids: asStrings(source.evidence_ids),
+    plan_id: asString(source.plan_id),
+  };
+}
+
+function parsePresentationDataQuality(value: unknown): V2DataQuality | undefined {
+  const source = asRecord(value);
+  if (!source) return undefined;
+  const quality: V2DataQuality = {
+    requested_window: parseWindowRange(source.requested_window),
+    effective_window: parseWindowRange(source.effective_window),
+    data_status: asString(source.data_status),
+    range_notice: asString(source.range_notice),
+    sample_count: asNumber(source.sample_count),
+  };
+  const hasContent = Boolean(
+    quality.requested_window
+    || quality.effective_window
+    || quality.data_status
+    || quality.range_notice
+    || quality.sample_count !== null,
+  );
+  return hasContent ? quality : undefined;
+}
+
+function parseCoverageItems(value: unknown): V2CoverageItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(item => {
+    if (typeof item === "string") return item ? [{ key: item, label: item }] : [];
+    const source = asRecord(item);
+    if (!source) return [];
+    const key = asString(source.key);
+    const label = asString(source.label);
+    return key || label ? [{ key, label }] : [];
+  });
+}
+
+function parsePresentation(value: unknown): V2Presentation | undefined {
+  const source = asRecord(value);
+  if (!source) return undefined;
+  const presentation: V2Presentation = {};
+  const verdict = parsePresentationVerdict(source.verdict);
+  if (verdict) presentation.verdict = verdict;
+  if (Array.isArray(source.facts)) {
+    presentation.facts = source.facts
+      .map(parsePresentationFact)
+      .filter((item): item is V2PresentationFact => item !== null);
+  }
+  if (Array.isArray(source.causes)) {
+    presentation.causes = source.causes
+      .map(parsePresentationCause)
+      .filter((item): item is V2Cause => item !== null);
+  }
+  if (Array.isArray(source.limitations)) presentation.limitations = asStrings(source.limitations);
+  if (Array.isArray(source.recommendations)) {
+    presentation.recommendations = source.recommendations
+      .map(parsePresentationRecommendation)
+      .filter((item): item is V2Recommendation => item !== null);
+  }
+  if (typeof source.plan_absent_reason === "string") {
+    presentation.plan_absent_reason = source.plan_absent_reason;
+  }
+  const dataQuality = parsePresentationDataQuality(source.data_quality);
+  if (dataQuality) presentation.data_quality = dataQuality;
+  const coverage = asRecord(source.coverage);
+  if (coverage) {
+    presentation.coverage = {
+      checked: parseCoverageItems(coverage.checked),
+      not_checked: parseCoverageItems(coverage.not_checked),
+    };
+  }
+  return Object.keys(presentation).length > 0 ? presentation : undefined;
+}
+
 export function parseV2Data(value: unknown): V2Data {
   const source = asRecord(value) ?? {};
   const evidence = Array.isArray(source.evidence)
@@ -292,6 +546,8 @@ export function parseV2Data(value: unknown): V2Data {
   if (asRecord(source.hypothesis_summary)) {
     data.hypothesis_summary = parseHypothesisSummary(source.hypothesis_summary);
   }
+  const presentation = parsePresentation(source.presentation);
+  if (presentation) data.presentation = presentation;
   return data;
 }
 
