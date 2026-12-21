@@ -83,13 +83,13 @@ def main():
     cli.add_argument("--llm",action="store_true")
     args=cli.parse_args()
     if args.llm:
-        req=Request("http://127.0.0.1:8000/api/v2/agent/chat",data=json.dumps(REQUEST).encode(),
+        req=Request("http://127.0.0.1:8000/api/v2/agent/chat",data=json.dumps({**REQUEST, "include_debug": True}).encode(),
                     headers={"Content-Type":"application/json"})
         with urlopen(req,timeout=240) as res:
             result=json.load(res)
         path=ROOT/"reports"/datetime.now().strftime("v2_ap03_%Y%m%d_%H%M%S_%f.json")
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({"request":REQUEST,"response":result},ensure_ascii=False,indent=2),encoding="utf8")
+        path.write_text(json.dumps({"request":{**REQUEST,"include_debug":True},"response":result},ensure_ascii=False,indent=2),encoding="utf8")
         print("本机复测记录（无需提交）",path)
     else:
         result=replay()

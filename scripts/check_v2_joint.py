@@ -108,7 +108,7 @@ def main():
     for name in selected:
         payload = dict(message=CASES[name][0]+" 证据编号两侧留空格。", scenario="校园",
                        window_start=WINDOW[0], window_end=WINDOW[1])
-        req = Request(URL, data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"})
+        req = Request(URL, data=json.dumps({**payload, "include_debug": True}).encode(), headers={"Content-Type":"application/json"})
         try:
             with urlopen(req, timeout=240) as response:
                 body = json.load(response)

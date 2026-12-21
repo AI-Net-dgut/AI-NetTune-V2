@@ -94,7 +94,7 @@ def main():
                      message=message+" 每句必须引用对应证据编号，两侧留空格。")
         for wrong in ([False] if opts.llm else [False,True]):
             if opts.llm:
-                req=Request("http://127.0.0.1:8000/api/v2/agent/chat",data=json.dumps(payload).encode(),
+                req=Request("http://127.0.0.1:8000/api/v2/agent/chat",data=json.dumps({**payload, "include_debug": True}).encode(),
                             headers={"Content-Type":"application/json"})
                 try:
                     with urlopen(req,timeout=240) as response:

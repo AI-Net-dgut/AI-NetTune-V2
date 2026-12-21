@@ -10,7 +10,7 @@ def main():
             "scenario": "校园", "window_start": "2026-01-03 09:00:00",
             "window_end": "2026-01-03 10:00:00"}
     req = Request("http://127.0.0.1:8000/api/v2/agent/chat",
-                  data=json.dumps(body).encode(), headers={"Content-Type":"application/json"})
+                  data=json.dumps({**body, "include_debug": True}).encode(), headers={"Content-Type":"application/json"})
     try:
         with urlopen(req, timeout=180) as response:
             result = json.load(response)

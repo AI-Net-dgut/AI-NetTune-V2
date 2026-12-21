@@ -170,6 +170,8 @@ def audit(case, req, http, body):
 
 def execute(case, send):
     req=payload(case)
+    if send is live and case!="invalid":
+        req["include_debug"]=True
     start=time.monotonic()
     result={"case":case,"request":req,"http":None,"code":None,"calls":None,"retry":None,"issues":[]}
     try:
@@ -220,7 +222,11 @@ def recheck(path):
     for i,case in enumerate(order,1):
         name=f"{i:02}_{case}.json"
         old=json.loads((path/name).read_text(encoding="utf8"))
-        if old["case"]!=case or old["request"]!=payload(case):
+        expected=payload(case)
+        recorded=old["request"]
+        if isinstance(recorded,dict) and recorded.get("include_debug") is True and case!="invalid":
+            expected["include_debug"]=True
+        if old["case"]!=case or recorded!=expected:
             raise ValueError(name+" 与预定场景不匹配")
         sec=old["seconds"]
         if type(sec) not in (int,float) or not math.isfinite(sec) or sec<0:

@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from .response_view import response_view
 from .availability import insufficient_response
 from .presentation import build_presentation_payload, build_readable_evidence
 from .simulation_claims import expand_comparisons
@@ -33,6 +34,7 @@ class AnalysisRequest(BaseModel):
     scenario: Literal["校园"] = "校园"
     window_start: str
     window_end: str
+    include_debug: bool = Field(default=False, strict=True, description="返回验收明细，默认关闭")
 
     @field_validator("window_start", "window_end")
     @classmethod
@@ -189,4 +191,5 @@ def chat_v2(req: AnalysisRequest):
         return JSONResponse(status_code=503, content={
             "code": 50301, "message": "模型服务未启用或未配置密钥", "data": None})
     from .llm_planner import create_llm_planner
-    return analyze(req, create_default_registry(), create_llm_planner())
+    result = analyze(req, create_default_registry(), create_llm_planner())
+    return response_view(result, include_debug=req.include_debug)
