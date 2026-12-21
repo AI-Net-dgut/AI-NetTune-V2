@@ -1,4 +1,10 @@
-import type { V2AnswerValidation, V2Hypothesis, V2Response } from "./contract";
+import type {
+  V2AnswerValidation,
+  V2Hypothesis,
+  V2Presentation,
+  V2PresentationFact,
+  V2Response,
+} from "./contract";
 
 export type Tone = "success" | "warning" | "error" | "info" | "neutral";
 
@@ -63,6 +69,10 @@ export interface MetricFact {
   unit: string;
   detail: string;
   citations: string[];
+  /** 以下字段只在后端提供结构化 presentation.facts 时出现。 */
+  assessment?: string;
+  threshold?: string;
+  sampleCount?: number | null;
 }
 
 /**
@@ -104,6 +114,140 @@ export function metricFacts(validation: V2AnswerValidation | null | undefined): 
     detail: fact.detail,
     citations: [...fact.sources],
   }));
+}
+
+const ASSESSMENT_LABELS: Record<string, string> = {
+  normal: "正常",
+  warning: "需关注",
+  critical: "异常",
+  not_judged: "未判断",
+};
+
+const OPERATOR_LABELS: Record<string, string> = {
+  lt: "<",
+  lte: "≤",
+  gt: ">",
+  gte: "≥",
+  eq: "=",
+  neq: "≠",
+};
+
+const SEVERITY_LABELS: Record<string, string> = {
+  high: "高",
+  medium: "中",
+  low: "低",
+  none: "无",
+  unknown: "未知",
+};
+
+const CURRENT_STATE_LABELS: Record<string, string> = {
+  fault_active: "当前仍在故障",
+  recovered_in_window: "窗口内已恢复",
+  normal: "当前正常",
+  unknown: "当前状态未知",
+};
+
+const VERDICT_STATUS_LABELS: Record<string, string> = {
+  fault: "故障",
+  performance_warning: "性能提示",
+  normal: "正常",
+  insufficient_data: "证据不足",
+  info: "信息查询",
+};
+
+const DATA_STATUS_LABELS: Record<string, string> = {
+  ok: "数据完整",
+  clipped: "时间窗口已裁剪",
+  no_data: "当前范围无数据",
+  insufficient_data: "样本不足",
+};
+
+export function verdictStatusLabel(status: string): string {
+  return VERDICT_STATUS_LABELS[status] ?? (status || "结论");
+}
+
+/** 结论卡的语气由结构化 verdict.status 决定，severity 只在状态未知时兜底。 */
+export function verdictTone(status: string, severity: string): Tone {
+  if (status === "fault") return "error";
+  if (status === "performance_warning") return "warning";
+  if (status === "normal") return "success";
+  if (status === "info") return "info";
+  if (status === "insufficient_data") return "neutral";
+  if (severity === "high") return "error";
+  if (severity === "medium") return "warning";
+  if (severity === "low") return "info";
+  if (severity === "none") return "success";
+  return "neutral";
+}
+
+export function severityLabel(severity: string): string {
+  return SEVERITY_LABELS[severity] ?? (severity || "未知");
+}
+
+export function currentStateLabel(state: string): string {
+  return CURRENT_STATE_LABELS[state] ?? (state || "当前状态未知");
+}
+
+export function assessmentLabel(assessment: string): string {
+  return ASSESSMENT_LABELS[assessment] ?? (assessment || "未判断");
+}
+
+export function assessmentTone(assessment: string): Tone {
+  if (assessment === "normal") return "success";
+  if (assessment === "warning") return "warning";
+  if (assessment === "critical") return "error";
+  return "neutral";
+}
+
+export function causeStatusLabel(status: string): string {
+  if (status === "candidate") return "待核查";
+  return hypothesisStatusLabel(status);
+}
+
+export function causeStatusTone(status: string): Tone {
+  if (status === "candidate") return "info";
+  return hypothesisStatusTone(status);
+}
+
+export function dataQualityLabel(status: string): string {
+  return DATA_STATUS_LABELS[status] ?? (status || "数据状态未知");
+}
+
+function thresholdText(fact: V2PresentationFact): string {
+  if (!fact.threshold) return "";
+  const operator = OPERATOR_LABELS[fact.threshold.operator] ?? fact.threshold.operator;
+  const amount = fact.threshold.value
+    ? `${fact.threshold.value}${fact.unit ? ` ${fact.unit}` : ""}`
+    : "";
+  return [fact.threshold.label, operator, amount].filter(Boolean).join(" ");
+}
+
+/**
+ * 后端提供 presentation.facts 时，直接使用算法选取并判断过的事实；
+ * 没有该字段时返回空数组，由调用方回退到 answer_validation.metrics.checks。
+ */
+export function presentationFacts(presentation: V2Presentation | null | undefined): MetricFact[] {
+  const facts = presentation?.facts;
+  if (!facts?.length) return [];
+  return facts.map((fact, index) => {
+    const period = PERIOD_LABELS[fact.period] ?? fact.period;
+    const stat = STAT_LABELS[fact.stat] ?? fact.stat;
+    const sample = fact.sample_count !== null && fact.sample_count !== undefined
+      ? `样本 ${fact.sample_count}`
+      : "";
+    return {
+      key: `p|${index}|${fact.id}|${fact.metric}|${fact.value}|${period}`,
+      object: fact.object_id,
+      metric: fact.label || METRIC_LABELS[fact.metric] || fact.metric || "指标",
+      value: fact.value,
+      unit: fact.unit,
+      detail: [period, stat, sample].filter(Boolean).join(" · "),
+      citations: [...fact.evidence_ids],
+      assessment: fact.assessment || undefined,
+      threshold: thresholdText(fact) || undefined,
+      sampleCount: fact.sample_count,
+    };
+  });
 }
 
 /** 只保留当前有效的假设记录；已被替代的旧记录不进用户主界面。 */

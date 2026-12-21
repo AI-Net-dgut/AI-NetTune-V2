@@ -4,11 +4,34 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
 
 function loadTs(relativePath, requireFor, globals = {}) {
   const source = fs.readFileSync(path.resolve(__dirname, '..', relativePath), 'utf8');
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 },
+  }).outputText;
+  const module = { exports: {} };
+  const context = vm.createContext({
+    module,
+    exports: module.exports,
+    require: requireFor,
+    console,
+    ...globals,
+  });
+  vm.runInContext(compiled, context, { filename: relativePath });
+  return module.exports;
+}
+
+function loadTsx(relativePath, requireFor, globals = {}) {
+  const source = fs.readFileSync(path.resolve(__dirname, '..', relativePath), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2023,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
   }).outputText;
   const module = { exports: {} };
   const context = vm.createContext({
@@ -28,6 +51,21 @@ function failRequire(id) {
 
 const contract = loadTs('src/v2/contract.ts', failRequire);
 const presentation = loadTs('src/v2/presentation.ts', failRequire);
+const reactRequire = id => {
+  if (id === 'react') return React;
+  if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') return require(id);
+  return failRequire(id);
+};
+const replyStub = { ReplyText: ({ text }) => React.createElement('p', null, text) };
+const componentRequire = id => {
+  if (id === './presentation') return presentation;
+  if (id === './contract') return contract;
+  if (id === '../chat/AnalysisNarrative') return replyStub;
+  if (id === './V2Result.css') return {};
+  return reactRequire(id);
+};
+const V2Result = loadTsx('src/v2/V2Result.tsx', componentRequire).default;
+const V2Plan = loadTsx('src/v2/V2Plan.tsx', componentRequire).default;
 
 const successData = {
   status: 'success',
@@ -171,6 +209,7 @@ function makeApi(fetchImpl) {
   assert.equal(old.data.hypotheses, undefined);
   assert.equal(old.data.initial_violations, undefined);
   assert.equal(old.data.answer_validation.metrics?.checks, undefined);
+  assert.equal(old.data.presentation, undefined);
   assert.equal(presentation.metricFacts(old.data.answer_validation).length, 0);
 
   const sectionedAnswer = [
@@ -334,7 +373,240 @@ function makeApi(fetchImpl) {
   timeoutApi.timer()();
   await assert.rejects(timeout, error => /超时/.test(error.message));
 
-  console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析');
+  const presentationResponse = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      answer: [
+        '【研判结论】AP-01 弱覆盖，根因尚未确认 E001。',
+        '【判断依据】RSRP 均值 -102.1 dBm E001。',
+        '【处理方案与仿真比较】建议核查天线倾角 E001。',
+      ].join('\n'),
+      presentation: {
+        verdict: {
+          status: 'fault',
+          label: 'AP-01 弱覆盖异常',
+          target: 'AP-01',
+          severity: 'high',
+          current_state: 'fault_active',
+          summary: '当前窗口 AP-01 存在弱覆盖，根因尚未确认',
+          confidence_note: '基于当前窗口 KPI 与弱覆盖检验，尚未核对现场配置',
+        },
+        facts: [
+          {
+            id: 'F001',
+            object_type: 'ap',
+            object_id: 'AP-01',
+            metric: 'RSRP',
+            label: 'RSRP 均值',
+            value: -102.1,
+            unit: 'dBm',
+            stat: 'mean',
+            period: 'current_window',
+            window: { start: '2026-01-03 09:00:00', end: '2026-01-03 10:00:00' },
+            threshold: { value: -100, operator: 'lt', label: '弱覆盖阈值' },
+            assessment: 'warning',
+            sample_count: 240,
+            evidence_ids: ['E001'],
+            source_tool: 'fault_diagnosis',
+          },
+        ],
+        causes: [
+          {
+            statement: 'AP-01 存在弱覆盖',
+            status: 'supported',
+            rationale: 'RSRP 均值低于阈值，且弱覆盖采样占比达到 63%',
+            supporting_evidence_ids: ['E001'],
+            against_evidence_ids: [],
+            limitations: ['尚未核对天线倾角与现场遮挡'],
+          },
+        ],
+        limitations: ['本次未核查现场配置与外部干扰', '支持/反驳是当前窗口证据下的判断，不等同于确认根因'],
+        recommendations: [
+          {
+            title: '核查 AP-01 天线倾角与发射功率',
+            detail: '先确认现场状态再决定是否调整',
+            targets: ['AP-01'],
+            expected_effect: '改善弱覆盖',
+            risk: '可能影响相邻区域覆盖',
+            evidence_ids: ['E001'],
+            plan_id: 'plan-001',
+          },
+        ],
+        data_quality: {
+          requested_window: { start: '2026-01-03 09:00:00', end: '2026-01-03 10:00:00' },
+          effective_window: { start: '2026-01-03 09:00:00', end: '2026-01-03 10:00:00' },
+          data_status: 'clipped',
+          range_notice: '部分数据超出数据范围，已按有效范围裁剪',
+          sample_count: 240,
+        },
+        coverage: {
+          checked: [{ key: 'fault_diagnosis', label: '故障研判' }],
+          not_checked: [{ key: 'site_config', label: '现场配置' }],
+        },
+      },
+    },
+  }, 200);
+  const parsedPresentation = presentationResponse.data.presentation;
+  assert.equal(parsedPresentation.verdict.label, 'AP-01 弱覆盖异常');
+  assert.equal(parsedPresentation.verdict.current_state, 'fault_active');
+  assert.equal(parsedPresentation.facts[0].value, '-102.1');
+  assert.equal(parsedPresentation.facts[0].threshold.value, '-100');
+  assert.equal(parsedPresentation.facts[0].sample_count, 240);
+  assert.equal(parsedPresentation.facts[0].evidence_ids[0], 'E001');
+  assert.equal(parsedPresentation.causes[0].limitations[0], '尚未核对天线倾角与现场遮挡');
+  assert.equal(parsedPresentation.coverage.not_checked[0].key, 'site_config');
+
+  const structuredFacts = presentation.presentationFacts(parsedPresentation);
+  assert.equal(structuredFacts.length, 1);
+  assert.equal(structuredFacts[0].object, 'AP-01');
+  assert.equal(structuredFacts[0].metric, 'RSRP 均值');
+  assert.equal(structuredFacts[0].value, '-102.1');
+  assert.equal(structuredFacts[0].detail, '当前窗口 · 均值 · 样本 240');
+  assert.equal(structuredFacts[0].threshold, '弱覆盖阈值 < -100 dBm');
+  assert.equal(presentation.assessmentLabel(structuredFacts[0].assessment), '需关注');
+  assert.equal(presentation.verdictTone('fault', 'high'), 'error');
+  assert.equal(presentation.causeStatusLabel('candidate'), '待核查');
+  assert.equal(presentation.dataQualityLabel('clipped'), '时间窗口已裁剪');
+
+  const partialPresentation = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      presentation: {
+        verdict: {},
+        facts: [{ id: 'F001', label: '只有标签' }, null, { value: 5, metric: 'RSRP' }],
+        causes: [{ statement: '' }, 'bad'],
+        limitations: ['限制'],
+      },
+    },
+  }, 200);
+  assert.equal(partialPresentation.data.presentation.verdict, undefined);
+  assert.equal(partialPresentation.data.presentation.facts.length, 2);
+  assert.equal(partialPresentation.data.presentation.causes.length, 0);
+  assert.deepEqual(Array.from(partialPresentation.data.presentation.limitations), ['限制']);
+
+  const structuredMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: presentationResponse,
+    onSwitchToV1: () => {},
+  }));
+  assert.match(structuredMarkup, /AP-01 弱覆盖异常/);
+  assert.match(structuredMarkup, /当前窗口 AP-01 存在弱覆盖，根因尚未确认/);
+  assert.match(structuredMarkup, /当前仍在故障/);
+  assert.match(structuredMarkup, /严重程度：高/);
+  assert.match(structuredMarkup, /RSRP 均值/);
+  assert.match(structuredMarkup, /弱覆盖阈值 &lt; -100 dBm/);
+  assert.match(structuredMarkup, /需关注/);
+  assert.match(structuredMarkup, /样本 240/);
+  assert.match(structuredMarkup, /RSRP 均值低于阈值，且弱覆盖采样占比达到 63%/);
+  assert.match(structuredMarkup, /尚未核对天线倾角与现场遮挡/);
+  assert.match(structuredMarkup, /本次未核查现场配置与外部干扰/);
+  assert.match(structuredMarkup, /尚未核对现场配置/);
+  assert.match(structuredMarkup, /时间窗口已裁剪/);
+  assert.match(structuredMarkup, /本次核查范围/);
+  assert.match(structuredMarkup, /自动修订后核对/);
+  assert.doesNotMatch(structuredMarkup, /E001/);
+
+  const fallbackMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: ok,
+    onSwitchToV1: () => {},
+  }));
+  assert.equal(ok.data.presentation, undefined);
+  assert.match(fallbackMarkup, /AP-01 弱覆盖/);
+  assert.match(fallbackMarkup, /数值已核对/);
+  assert.match(fallbackMarkup, /证据支持/);
+  assert.doesNotMatch(fallbackMarkup, /AP-01 弱覆盖异常/);
+
+  const failedMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: rejected,
+    onSwitchToV1: () => {},
+  }));
+  assert.match(failedMarkup, /已隐藏回答/);
+  assert.match(failedMarkup, /切换到标准分析/);
+  assert.doesNotMatch(failedMarkup, /AP-01 弱覆盖/);
+
+  const noHypotheses = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      answer: 'AP-01 弱覆盖。',
+      hypotheses: [],
+      answer_validation: { ok: true, violations: [] },
+    },
+  }, 200);
+  const noHypothesesMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: noHypotheses,
+    onSwitchToV1: () => {},
+  }));
+  assert.match(noHypothesesMarkup, /AP-01 弱覆盖/);
+  assert.doesNotMatch(noHypothesesMarkup, /原因判断与限制/);
+  assert.doesNotMatch(noHypothesesMarkup, /关键数据/);
+
+  const planMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: presentationResponse,
+      question: '分析 AP-01',
+      window: null,
+      requestId: 1,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(planMarkup, /核查 AP-01 天线倾角与发射功率/);
+  assert.match(planMarkup, /先确认现场状态再决定是否调整/);
+  assert.match(planMarkup, /预计效果/);
+  assert.match(planMarkup, /可能影响相邻区域覆盖/);
+  assert.match(planMarkup, /本次未核查现场配置与外部干扰/);
+
+  const absentPlan = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      presentation: {
+        verdict: { status: 'insufficient_data', label: '证据不足' },
+        recommendations: [],
+        plan_absent_reason: '本次未达到可执行方案条件',
+      },
+    },
+  }, 200);
+  const absentPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: absentPlan,
+      question: '分析 AP-01',
+      window: null,
+      requestId: 2,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(absentPlanMarkup, /本次未达到可执行方案条件/);
+
+  const legacyPlanResponse = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: { ...successData, answer: sectionedAnswer },
+  }, 200);
+  const legacyPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: legacyPlanResponse,
+      question: '分析 AP-03',
+      window: null,
+      requestId: 3,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(legacyPlanMarkup, /处理方案与仿真比较/);
+  assert.match(legacyPlanMarkup, /新增单载波/);
+
+  console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析、presentation 解析与渲染回退');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
