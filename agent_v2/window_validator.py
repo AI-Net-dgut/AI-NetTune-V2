@@ -184,6 +184,52 @@ def _check(item, expected, row):
     return query
 
 
+def _verified_span(sentence, match, pair, items, rows):
+    """仅放行同句引用、同 AP、在查询范围内的已记录异常区间。"""
+    prefix = sentence[:match.start()]
+    if not re.search(r"(异常|故障|拥塞|弱覆盖)(时段|区间|发生时间|持续时间)\s*[为：:]*\s*$", prefix):
+        return None
+    refs = set(re.findall(r"(?<![A-Za-z0-9_])E[0-9]{3,}(?![A-Za-z0-9_])", sentence))
+    aps = set(re.findall(r"AP-\d+", sentence.upper()))
+    for e in items:
+        ref = e["evidence_id"]
+        if ref not in refs or e["tool_name"] != "fault_diagnosis":
+            continue
+        query = next((r["query"] for r in rows if r["id"] == ref and r["status"] == "matched"), None)
+        if not query or not (query[0] <= pair[0] <= pair[1] <= query[1]):
+            continue
+        detail = e["data"].get("detail") or {}
+        for span in detail.get("anomaly_spans") or []:
+            if not isinstance(span, dict) or (aps and aps != {span.get("ap_id")}):
+                continue
+            if pair == _window(span.get("start"), span.get("end")):
+                return {"id": ref, "ap_id": span.get("ap_id"), "interval": pair}
+    return None
+
+
+_RANGE_LABEL = re.compile(
+    r"(?:data_range|数据(?:表)?(?:可用|支持|覆盖|支撑)?(?:时间)?(?:范围|区间)|"
+    r"(?:可用|支持|覆盖|支撑)(?:数据)?(?:时间)?范围)"
+    r"[\s为是:：=（(【\[「]*$", re.I)
+_CITE = re.compile(r"(?<![a-zA-Z0-9_])E[0-9]{3,}(?![a-zA-Z0-9_])", re.I)
+
+
+def _bounds_by_id(items, rows):
+    """只读已核实来源的元数据。支持范围不加入可用查询窗口集合。"""
+    matched = {row["id"] for row in rows if row["status"] == "matched"}
+    result = {}
+    for item in items:
+        ref = item["evidence_id"]
+        if ref not in matched:
+            continue
+        data = item["data"]
+        detail = data.get("detail") or {}
+        bounds = (detail.get("data_range") if isinstance(detail, dict) else None) or data.get("data_range")
+        if isinstance(bounds, dict):
+            result[ref] = _window(bounds.get("start"), bounds.get("end"))
+    return result
+
+
 def validate_window(check, answer, evidence, user_request, context):
     """仅审核已引用的成功证据。保留原引用与数值校验错误。"""
     if not isinstance(check, dict) or not isinstance(check.get("ok"), bool):
@@ -192,8 +238,8 @@ def validate_window(check, answer, evidence, user_request, context):
     items = [e for e in evidence if e.get("evidence_id") in ids
              and e.get("status") == "success"
              and (e.get("tool_name") in _SINGLE_TOOLS or e.get("tool_name") in _COMPARE_TOOLS)]
-    rows, problems, windows, allowed = [], [], set(), set()
-    single_windows = set()
+    rows, problems, allowed = [], [], set()
+    single_windows, comparison_windows, spans = set(), set(), []
     single_items = [e for e in items if e.get("tool_name") in _SINGLE_TOOLS]
     compare_items = [e for e in items if e.get("tool_name") in _COMPARE_TOOLS]
     expected = None
@@ -214,14 +260,13 @@ def validate_window(check, answer, evidence, user_request, context):
         try:
             if item["tool_name"] in _COMPARE_TOOLS:
                 current, baseline = _check_compare(item, compare_expected, row)
-                windows.update((current, baseline))
+                comparison_windows.update((current, baseline))
                 allowed.update((current, baseline))
                 row["status"] = "matched"
             else:
                 query = _check(item, expected, row)
                 if query:
                     single_windows.add(query)
-                    windows.add(query)
                     allowed.add(query)
                 row["status"] = "matched" if query else "not_checked"
         except (ValueError, TypeError, AttributeError) as exc:
@@ -230,18 +275,38 @@ def validate_window(check, answer, evidence, user_request, context):
     if not problems and len(single_windows) > 1:
         problems.append("同一结论引用了不同时段的证据")
     if not problems and compare_items and single_windows:
-        outside = single_windows - windows
+        outside = single_windows - comparison_windows
         if outside:
             problems.append("同一结论引用了对比窗口之外的证据")
     if len(items) > 1 and any(r["status"] == "not_checked" for r in rows):
         problems.append("多条证据中存在无法核对的时间窗口")
+    verified_ranges, unverified = [], []
+    # 工具本身越界或裁剪时禁止通过格式修订绕过。
+    evidence_ok = bool(allowed) and not problems and all(r["status"] == "matched" for r in rows)
+    bounds = _bounds_by_id(items, rows) if evidence_ok else {}
     if allowed:
-        for pair in _PAIR.findall(answer):
-            try:
-                if _window(*pair) not in allowed:
-                    problems.append("回答中的完整时间区间与引用窗口不符")
-            except ValueError as exc:
-                problems.append(str(exc))
+        for sentence in re.split(r"[。！？!?；;\n]", answer.replace("**", "")):
+            for match in _PAIR.finditer(sentence):
+                try:
+                    pair = _window(*match.groups())
+                    if _RANGE_LABEL.search(sentence[:match.start()]):
+                        refs = {r.upper() for r in _CITE.findall(sentence)}
+                        if len(refs) == 1 and bounds.get(next(iter(refs))) == pair:
+                            verified_ranges.append({"id": next(iter(refs)), "interval": pair})
+                        else:
+                            unverified.append(pair)
+                            problems.append(f"数据范围 {pair[0]} 至 {pair[1]} 须与同句唯一证据的 data_range 一致")
+                        continue
+                    if pair in allowed:
+                        continue
+                    record = _verified_span(sentence, match, pair, items, rows)
+                    if record:
+                        spans.append(record)
+                    else:
+                        unverified.append(pair)
+                        problems.append(f"回答区间 {pair[0]} 至 {pair[1]} 与引用窗口或已记录异常时段不符")
+                except ValueError as exc:
+                    problems.append(str(exc))
     if compare_items and not single_items:
         mode = "dual_window"
     elif compare_items:
@@ -249,6 +314,9 @@ def validate_window(check, answer, evidence, user_request, context):
     else:
         mode = "single_window"
     report = {"status": "failed" if problems else ("passed" if allowed else "not_checked"),
-              "mode": mode, "requested": expected, "checks": rows, "violations": problems}
+              "verified_data_ranges": verified_ranges,
+              "range_rewrite": bool(evidence_ok and unverified and len(problems) == len(unverified)
+                                    and all(pair in bounds.values() for pair in unverified)),
+              "mode": mode, "requested": expected or compare_expected, "verified_spans": spans, "checks": rows, "violations": problems}
     return {**check, "window": report, "ok": check["ok"] and not problems,
             "violations": [*check.get("violations", []), *problems]}

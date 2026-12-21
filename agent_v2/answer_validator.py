@@ -15,7 +15,7 @@ from typing import Any
 
 
 EVIDENCE_ID_PATTERN = re.compile(
-    r"\bE\d{3,}\b",
+    r"(?<![A-Za-z0-9_])E[0-9]{3,}(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 

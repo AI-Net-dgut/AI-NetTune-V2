@@ -13,9 +13,9 @@ CASES = {
               {"query_kpi", "fault_diagnosis"}),
     "spectrum": ("查询 AP-01 的频谱占用情况，汇总频段并引用频谱证据。", {"query_spectrum"}),
     "topology": ("查看 AP-01 网络拓扑，说明关联用户数量，引用拓扑证据。", {"get_topology"}),
-    "heatmap": ("请查看校园 RSRP 信号热力图，概括空间分布，引用热力摘要。", {"get_heatmap"}),
-    "hypothesis": ("先研判校园网络故障，再专门调用已注册的弱覆盖检验进行核查，分别引用两份证据。", {"fault_diagnosis", "run_registered_test"}),
-    "compare": ("统计整网吞吐量均值，与前一等长时段比较，引用窗口对比证据，不展开具体日期。", {"compare_windows"}),
+    "heatmap": ("请查看校园 RSRP 信号热力图，写出网格 RSRP 均值及原始单位和精度，概括空间分布，引用热力摘要。", {"get_heatmap"}),
+    "hypothesis": ("先研判校园网络故障，再专门调用已注册的弱覆盖检验进行核查，列出诊断 SINR 均值和弱覆盖检验 RSRP 均值，照录各自原始精度，分句分别引用两份证据。", {"fault_diagnosis", "run_registered_test"}),
+    "compare": ("统计整网吞吐量均值，与前一等长时段比较，分句分别写当前窗口吞吐量均值、基准窗口吞吐量均值，照录精度，均引用窗口对比证据，不展开具体日期。", {"compare_windows"}),
 }
 
 
@@ -62,6 +62,34 @@ def audit(name, body):
             m.get("metric") == "RSRP" and m.get("ok") and any(cited.get(i) == "query_kpi" for i in m.get("references", []))
             for m in metrics.get("checks", [])):
             issues.append("RSRP 未绑定 KPI 证据")
+    required = {
+        "heatmap": [("RSRP", "get_heatmap", "current_window")],
+        "hypothesis": [("SINR", "fault_diagnosis", "current_window"),
+                       ("RSRP", "run_registered_test", "current_window")],
+        "compare": [("吞吐量", "compare_windows", k) for k in ("current_window", "baseline_window")],
+    }
+    for metric, tool, period in required.get(name, []):
+        if not any(m.get("metric") == metric and m.get("ok") and m.get("period") == period
+                   and m.get("stat") == "mean"
+                   and any(cited.get(src.split(".")[0]) == tool for src in m.get("sources", []))
+                   for m in (check.get("metrics") or {}).get("checks", [])):
+            issues.append(f"{tool} 缺少已核实的 {period} {metric} 均值")
+    expected = [{"step": i, "tool": e["tool"], "status": e["status"], "evidence_id": e["id"]}
+                for i, e in enumerate(rows, 1)]
+    if data.get("steps") != expected:
+        issues.append("步骤摘要缺失或与证据不一致")
+    initial = data.get("initial_violations")
+    if not isinstance(initial, list) or bool(initial) != bool(data.get("retry_count")):
+        issues.append("首轮校验明细缺失或与修订次数不一致")
+    records = data.get("hypotheses")
+    summary = data.get("hypothesis_summary") or {}
+    if not isinstance(records, list) or summary.get("total") != len(records):
+        issues.append("假设列表缺失或计数不一致")
+    elif name == "hypothesis" and not any(
+        h.get("test_id") == "weak_coverage" and cited.get(h.get("evidence_id")) == "run_registered_test"
+        for h in records
+    ):
+        issues.append("缺少已引用的弱覆盖核查记录")
     return issues
 
 
@@ -69,10 +97,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true")
+    group.add_argument("--remaining", action="store_true", help="只复测热力图和多假设核查")
+    group.add_argument("--recheck", action="store_true", help="仅复测热力、假设、对比三个场景")
     group.add_argument("--case", choices=CASES, default="joint")
     opts = parser.parse_args()
     failed = 0
-    for name in CASES if opts.all else [opts.case]:
+    selected = ("heatmap", "hypothesis", "compare") if opts.recheck else (CASES if opts.all else [opts.case])
+    if opts.remaining:
+        selected = ("heatmap", "hypothesis")
+    for name in selected:
         payload = dict(message=CASES[name][0]+" 证据编号两侧留空格。", scenario="校园",
                        window_start=WINDOW[0], window_end=WINDOW[1])
         req = Request(URL, data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"})
@@ -82,6 +115,13 @@ def main():
             data = body.get("data") or {}
             print(name, [(e.get("id"), e.get("tool"), e.get("status"), e.get("cited")) for e in data.get("evidence", [])])
             print(str(data.get("answer") or "")[:450])
+            validation = data.get("answer_validation") or {}
+            print("指标核对", (validation.get("metrics") or {}).get("checks", []))
+            win = validation.get("window") or {}
+            print("修订次数", data.get("retry_count"), "已核实数据范围", win.get("verified_data_ranges", []))
+            print("窗口", win.get("mode"), win.get("requested"), win.get("violations"))
+            print("步骤数", len(data.get("steps") or []), "首次违规", data.get("initial_violations"),
+                  "假设统计", data.get("hypothesis_summary"))
             issues = audit(name, body)
         except HTTPError as e:
             print(name, e.code, e.read().decode("utf-8","replace")[:350])

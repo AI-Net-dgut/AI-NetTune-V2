@@ -44,7 +44,11 @@ class TestApi(unittest.TestCase):
         self.assertEqual(data["evidence"][0]["id"], "E001")
         self.assertTrue(data["evidence"][0]["cited"])
         self.assertIn("versions", data["evidence"][0])
-        self.assertNotIn("steps", data)
+        self.assertEqual(data["steps"], [{"step": 1, "tool": "query_kpi",
+                                         "status": "success", "evidence_id": "E001"}])
+        self.assertEqual(data["initial_violations"], [])
+        self.assertEqual(data["hypotheses"], [])
+        self.assertEqual(data["hypothesis_summary"]["total"], 0)
         self.assertNotIn("reply", str(r))
 
     def test_no_evidence(self):
@@ -53,6 +57,9 @@ class TestApi(unittest.TestCase):
     def test_retry(self):
         r = self.execute(["tool:query_kpi", GOOD.replace("-90.7", "999"), GOOD])
         self.assertEqual(r["data"]["retry_count"], 1)
+        self.assertIn("999", str(r["data"]["initial_violations"]))
+        self.assertEqual(len(r["data"]["steps"]), 1)
+        self.assertEqual(r["data"]["answer_validation"]["violations"], [])
         self.assertEqual(r["data"]["answer"], GOOD)
 
     def test_reject(self):
@@ -60,12 +67,18 @@ class TestApi(unittest.TestCase):
         r = self.execute(["tool:query_kpi", bad, bad])
         self.assertEqual(r["code"], 40901)
         self.assertIsNone(r["data"]["answer"])
+        self.assertTrue(r["data"]["initial_violations"])
+        self.assertTrue(r["data"]["answer_validation"]["violations"])
 
     def test_blocked_tool(self):
         self.assertEqual(self.execute(["tool:chat"]).status_code, 502)
 
     def test_step_limit(self):
-        self.assertEqual(self.execute(["tool:query_kpi"] * 5)["code"], 40902)
+        r = self.execute(["tool:query_kpi"] * 5)
+        self.assertEqual(r["code"], 40902)
+        self.assertEqual(len(r["data"]["steps"]), 5)
+        self.assertIsNone(r["data"]["answer"])
+        self.assertEqual(r["data"]["initial_violations"], [])
 
     def test_tool_whitelist(self):
         for name in ("run_registered_test", "compare_windows",
@@ -143,3 +156,35 @@ class TestApi(unittest.TestCase):
                 self.assertEqual(r["code"], 0, r)
                 self.assertEqual(r["data"]["answer_validation"]["window"]["status"], "passed")
                 self.assertEqual(r["data"]["evidence"][0]["cited"], True)
+
+
+class TestPublicTrace(unittest.TestCase):
+    def trace(self, tool="run_registered_test", status="success", hid="h-1"):
+        from agent_v2.api import _public_trace
+        return _public_trace({
+            "evidence": [{"step": 1, "tool_name": tool, "status": status,
+                          "evidence_id": "E001", "arguments": {"message": "private"},
+                          "error": "private", "data": {"hypothesis": {"hypothesis_id": hid},
+                                                       "reply": "private"}}],
+            "hypotheses": [{"hypothesis_id": "h-1", "statement": "弱覆盖", "test_id": "weak_coverage",
+                            "status": "refuted", "verifiable": True, "evidence_id": "E001",
+                            "events": ["private"], "params": {"user_id": "private"}}],
+            "hypothesis_summary": {"total": 1, "by_status": {"refuted": 1},
+                                   "external_suggestions": 0, "run_id": "private"},
+            "initial_violations": [], "retry_count": 0,
+        })
+
+    def test_compact_trace(self):
+        trace = self.trace()
+        self.assertNotIn("private", str(trace))
+        self.assertEqual(trace["hypotheses"][0]["evidence_id"], "E001")
+        self.assertEqual(trace["hypothesis_summary"]["by_status"]["refuted"], 1)
+
+    def test_failed_tool_is_visible_but_unbound(self):
+        trace = self.trace(status="error")
+        self.assertEqual(trace["steps"][0]["status"], "error")
+        self.assertIsNone(trace["hypotheses"][0]["evidence_id"])
+
+    def test_no_cross_binding(self):
+        for trace in (self.trace(tool="query_kpi"), self.trace(hid="h-2")):
+            self.assertIsNone(trace["hypotheses"][0]["evidence_id"])
