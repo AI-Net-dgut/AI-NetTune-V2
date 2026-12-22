@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .forecast_compare import attach
 from .forecast_review import finite, focus_metrics, investigate, requested_aps
 from .evidence import EvidenceManager
 from .executor import ToolExecutor
@@ -114,6 +115,8 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
     if p.get("alertsTruncated") and scoped and not alerts:
         return error(409, 40903, "风险列表不完整，请缩短预测时长后重新预览")
 
+    originals = []
+
     def forecast():
         plans = None
         if p["status"] == "ready":
@@ -123,6 +126,7 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
             if not isinstance(result, dict) or result.get("code") != 0:
                 raise ValueError("方案接口未能读取同一快照")
             plans = result["data"]
+            originals.extend(plans.get("plans") or [])
         return summarize({**p, "alerts": alerts}, plans_payload=plans, target_window=target)
 
     registry = ToolRegistry()
@@ -172,12 +176,20 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
         return error(502, 50202, "预测结论缺失")
     plans = [] if insufficient else bundle["plans"]
     charts = [] if insufficient else bundle["charts"]
+    comparison = {"status":"insufficient_data"}
     if insufficient:
         view["facts"] = []
     else:
         answer += " " + "".join(lines[i] for i in ids)
         answer += " 风险等级不代表发生概率，预测结果并非未来实测。"
-        if plans:
+        extra, comparison = attach(view, plans, req.message, d, originals)
+        if comparison["status"] == "invalid":
+            plans = []
+            bundle["plan_absent_reason"] = extra
+            charts = [c for c in charts if str(c.get("kind","")).startswith("forecast_")]
+        if extra:
+            answer += "\n" + extra
+        elif plans:
             answer += f" 共 {len(plans)} 个候选方案，效果按历史基线仿真估算。"
     review = investigate(req, [] if insufficient else d["risk"]["alerts"], hist, call)
     if backend._FORECAST_CACHE.get(p["id"]) is not p:
@@ -194,7 +206,7 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
     cited = [e["id"] for e in evidence]
     check = {"ok": True, "violations": [], "cited_evidence": cited,
              "valid_evidence": cited, "window": {"status": "passed", "forecast": full,
-             "target": target, "history": hist}, "selection": ids, "mode": mode}
+             "target": target, "history": hist}, "selection": ids, "mode": mode, "plan_comparison": comparison}
     data = dict(status="success", answer=answer.strip(), presentation=view, plans=plans,
                 charts=charts, plan_absent_reason=bundle.get("plan_absent_reason"),
                 evidence=evidence, versions=row["versions"], retry_count=retry, tool_calls=1+len(review["steps"]),
