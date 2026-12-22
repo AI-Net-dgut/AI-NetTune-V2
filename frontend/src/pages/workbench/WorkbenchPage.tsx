@@ -24,6 +24,7 @@ import type { ReplayConfig } from "../../replay/config";
 import useForecastPreview from "../../forecast/useForecastPreview";
 import ForecastDialog from "../../forecast/ForecastDialog";
 import ForecastReview from "../../forecast/ForecastReview";
+import ForecastV2Review from "../../forecast/ForecastV2Review";
 import { FORECAST_CONFIG, FORECAST_LIMITS } from "../../forecast/config";
 import type { ForecastHandoff } from "../../forecast/types";
 import { resolveForecastQuestion } from '../../forecast/questionTime';
@@ -73,8 +74,9 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const forecast = useForecastPreview({ clock, config, readClock });
   const [forecastTransfer, setForecastTransfer] = useState<{ key: string; handoff: ForecastHandoff; revision: number } | null>(null);
   const forecastReviewSequence = useRef(0);
-  const [forecastActivity, setForecastActivity] = useState({ key: '', pending: true });
-  const reportForecastStatus = useCallback((key: string, pending: boolean) => setForecastActivity({ key, pending }), []);
+  const [forecastActivity, setForecastActivity] = useState({ key: '', pending: true, failed: false });
+  const reportForecastStatus = useCallback((key: string, pending: boolean, failed = false) =>
+    setForecastActivity({ key, pending, failed }), []);
   const [diagnosisHost, setDiagnosisHost] = useState<HTMLDivElement | null>(null);
   const [plansHost, setPlansHost] = useState<HTMLDivElement | null>(null);
   const [tabChoice, setTabChoice] = useState<{ context: string; analysis: string; tab: WorkspaceTab } | null>(null);
@@ -223,8 +225,40 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     if (useV2) {
       const key = replayContextKey(current);
       if (needsFutureForecast(message)) {
-        setAnalysisNotice({ key, text: "深度分析暂不支持未来预测问题；请使用标准分析。" });
-        return;
+        const sentMasterTime = formatReplayTime(current.currentMs);
+        const future = resolveForecastQuestion(message, {
+          knownTime: sentMasterTime,
+          baseTime: FORECAST_CONFIG.responseProfile === "main4"
+            ? minuteForecastRequest(viewScope(config, current), forecast.horizonMinutes).baseTime
+            : viewScope(config, current).end,
+          defaultHorizonMinutes: forecast.horizonMinutes,
+          maxHorizonMinutes: FORECAST_LIMITS.maxHorizonMinutes,
+        });
+        if (future.kind === "error") {
+          setAnalysisNotice({ key, text: `${future.message} 本次未发送，查看范围未改变。` });
+          return;
+        }
+        if (future.kind === "forecast") {
+          if (current.viewMode === "history") {
+            setAnalysisNotice({ key, text: "历史回顾期间不提供未来预测，请返回当前后再提问。" });
+            return;
+          }
+          if (current.viewMode === "live") act({ type: "freeze" });
+          const next = readClock();
+          clearContext(replayContextKey(next));
+          setAnalysisNotice({
+            key: replayContextKey(next),
+            text: `已固定查看时刻并打开预测预览，预测未来${future.horizonMinutes}分钟。${future.targetWindow ? `关注：${future.targetWindow.start} — ${future.targetWindow.end}。` : ""}主时钟保持原播放状态。`,
+          });
+          forecast.open({
+            horizonMinutes: future.horizonMinutes,
+            targetWindow: future.targetWindow,
+            question: message,
+            follow: false,
+            recordQuestion: false,
+          });
+          return;
+        }
       }
       if (!data?.metrics.length) {
         setAnalysisNotice({ key, text: "当前窗口暂无可用采样，无法发起深度分析；请调整范围后重试。" });
@@ -349,7 +383,13 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const v2UnavailableReason = config.scenario !== "校园"
     ? "深度分析当前仅支持校园场景"
     : transferred
-      ? "预测研判继续使用标准分析"
+      ? transferred.result.source === "demo"
+        ? "示例预测不支持深度分析"
+        : !transferred.result.id
+          ? "本次预测缺少快照编号，请重新预览预测"
+          : transferred.result.status === "unavailable"
+            ? "本次预测暂不可用，无法深度研判"
+            : ""
       : "";
   const v2Available = !v2UnavailableReason;
   const v2Mode = analysisMode === "v2" && v2Available;
@@ -380,13 +420,14 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       : (forecastNoticeResult?.status === "ready" ? forecastNoticeResult.alerts.length : 0);
   const forecastEntryTime = forecastSummary.baseTime || forecastNoticeResult?.baseTime;
   const forecastEntryDisabled = clock.viewMode === "history" || source.status !== "ready" || clock.locked
-    || v2Mode || query.pending || loading || (source.status === "ready" && !windowLoaded && !windowError);
+    || query.pending || v2.pending || loading || (source.status === "ready" && !windowLoaded && !windowError);
   const forecastEntryTitle = clock.viewMode === "history" ? "历史回顾期间不提供未来预测"
-    : v2Mode ? "深度分析模式下，预测预警仍使用标准分析，请先切换到标准分析"
     : source.status !== "ready" || clock.locked ? "当前暂不能查看未来预测"
       : `查看频谱态势、未来风险及相关指标${forecastEntryTime ? `；最近预测基准：${forecastEntryTime}（北京时间），打开后更新` : "；尚未查询预测"}`;
   const forecastReviewKey = transferred ? `${contextKey}|${forecastTransfer!.revision}` : '';
   const forecastPending = Boolean(transferred && (forecastActivity.key !== forecastReviewKey || forecastActivity.pending));
+  const forecastFailed = Boolean(transferred && forecastActivity.key === forecastReviewKey
+    && !forecastActivity.pending && forecastActivity.failed);
 
   function askForecast(message: string): string {
     if (!transferred || forecastPending || source.status !== 'ready') return '预测研判尚未就绪，请稍后重试。';
@@ -401,7 +442,13 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         defaultHorizonMinutes: horizon, maxHorizonMinutes: FORECAST_LIMITS.maxHorizonMinutes });
       if (future.kind === 'error') return future.message;
       if (future.kind !== 'forecast') return '请使用“预测未来60分钟”等明确范围，或点击“调整预测范围”。';
-      forecast.open({ horizonMinutes: future.horizonMinutes, targetWindow: future.targetWindow, question: message, follow: false });
+      forecast.open({
+        horizonMinutes: future.horizonMinutes,
+        targetWindow: future.targetWindow,
+        question: message,
+        follow: false,
+        recordQuestion: effectiveAnalysisMode !== 'v2',
+      });
       return '';
     }
     // 普通追问原样保留预测轮次、所选预警、基准与关注时段。
@@ -415,7 +462,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   }
   const hasV1Analysis = Boolean(transferred || (activeSnapshot && (visibleQuery.question || visibleQuery.pending || visibleQuery.error || visibleQuery.result)));
   const hasV2Analysis = v2Mode && Boolean(v2.question || v2.pending || v2.error || v2.result);
-  const hasAnalysis = v2Mode ? hasV2Analysis : hasV1Analysis;
+  const hasAnalysis = Boolean(transferred) || (v2Mode ? hasV2Analysis : hasV1Analysis);
   const canViewPlans = Boolean(transferred ? !forecastPending : (hasV1Analysis && !visibleQuery.pending && (visibleQuery.diagnosisResult || (!visibleQuery.error && visibleQuery.result))));
   const analysisKey = transferred
     ? `forecast:${forecastReviewKey}:${transferred.result.id}:${transferred.alertId}:${transferred.targetWindow?.start ?? ''}:${transferred.targetWindow?.end ?? ''}`
@@ -450,15 +497,15 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     catch { /* An optional malformed chain timestamp must not crash the workbench. */ }
   }
   const selectedForecastAlert = transferred?.result.alerts.find(a => a.id === transferred.alertId);
-  const analysisContext: AnalysisContext = v2Mode ? {
-    kind: clock.viewMode === 'history' ? 'history' : 'current',
-    history: v2.window ?? scope,
-    question: v2.question,
-  } : transferred ? {
+  const analysisContext: AnalysisContext = transferred ? {
     kind: 'forecast', question: transferred.question || '',
     history: { scenario: transferred.result.scenario, ...transferred.result.history },
     baseTime: transferred.result.baseTime, future: transferred.targetWindow ?? transferred.result.forecast,
     selectedRisk: selectedForecastAlert ? (selectedForecastAlert.title.includes(selectedForecastAlert.target) ? selectedForecastAlert.title : `${selectedForecastAlert.target} · ${selectedForecastAlert.title}`) : undefined,
+  } : v2Mode ? {
+    kind: clock.viewMode === 'history' ? 'history' : 'current',
+    history: v2.window ?? scope,
+    question: v2.question,
   } : {
     kind: chainForecast ? 'mixed' : clock.viewMode === 'history' ? 'history' : 'current',
     history: activeSnapshot?.data.scope ?? scope, question: contextQuestion,
@@ -467,17 +514,19 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     anomalyScope: contextResult?.diagnosis?.anomalyScope,
   };
 
-  const analysisStatus: 'pending' | 'error' | undefined = v2Mode
-    ? v2.pending
-      ? 'pending'
-      : v2.error || (v2.result && !(v2.result.code === 0 && v2.result.data?.status === "success"))
-        ? 'error'
-        : undefined
-    : (transferred ? forecastPending : visibleQuery.pending)
-      ? 'pending'
-      : visibleQuery.error && !visibleQuery.diagnosisResult && !visibleQuery.result && !transferred
-        ? 'error'
-        : undefined;
+  const analysisStatus: 'pending' | 'error' | undefined = transferred
+    ? forecastPending ? 'pending' : forecastFailed ? 'error' : undefined
+    : v2Mode
+      ? v2.pending
+        ? 'pending'
+        : v2.error || (v2.result && !(v2.result.code === 0 && v2.result.data?.status === "success"))
+          ? 'error'
+          : undefined
+      : visibleQuery.pending
+        ? 'pending'
+        : visibleQuery.error && !visibleQuery.diagnosisResult && !visibleQuery.result
+          ? 'error'
+          : undefined;
   const v1StageGuidance = activeTab === 'data'
     ? loading || (source.status === 'ready' && !windowLoaded && !windowError)
       ? '正在读取数据，完成后即可提问。'
@@ -529,12 +578,44 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
           : v2VerdictStatus === "insufficient_data"
             ? '数据不足，未生成候选方案；可调整时间范围后重试或使用标准分析。'
             : '可查看结构化候选方案、处理建议与限制；参数调整和仿真交互请使用标准分析。';
-  const stageGuidance = v2Mode ? v2StageGuidance : v1StageGuidance;
+  const forecastStageGuidance = activeTab === 'data'
+    ? (forecastPending ? '预测研判已开始，可切到“问题研判”查看结论与预测图表。' : '可切到“问题研判”查看结论、预测图表与方案说明。')
+    : activeTab === 'diagnosis'
+      ? forecastPending
+        ? '正在研判所选预测风险，完成后展示结论与预测图表。'
+        : forecastFailed
+          ? '预测研判未完成，可重试；预测结果不会回退到历史实测。'
+          : '预测研判结果见本页；预测图表只取本次预测序列，未返回时不会用历史实测图替代。'
+      : forecastPending
+        ? '正在研判所选预测风险，方案将在结果返回后展示。'
+        : forecastFailed
+          ? '预测研判未完成，暂未生成预测方案。'
+          : '可查看预测候选方案；效果按历史基线仿真估算，不是未来实测，调参与仿真交互请使用标准分析。';
+  const stageGuidance = transferred ? forecastStageGuidance : v2Mode ? v2StageGuidance : v1StageGuidance;
   function changeAnalysisMode(mode: AnalysisMode) {
     if (mode === "v2" && !v2Available) return;
     setAnalysisMode(mode);
     setAnalysisNotice({ key: contextKey, text: "" });
   }
+  // 预测研判沿用当前分析模式：标准分析走 V1，深度分析走 V2 预测接口。
+  // 只在预测移交仍属于当前查看上下文时渲染，避免旧风险结果出现在新上下文。
+  const forecastReview = transferred
+    ? (effectiveAnalysisMode === "v2"
+      ? <ForecastV2Review
+        key={forecastReviewKey}
+        reviewKey={forecastReviewKey}
+        onStatusChange={reportForecastStatus}
+        handoff={transferred}
+        onOpenForecast={() => forecast.open()}
+        onSwitchToV1={() => changeAnalysisMode("v1")}
+      />
+      : <ForecastReview
+        key={forecastReviewKey}
+        reviewKey={forecastReviewKey}
+        onStatusChange={reportForecastStatus}
+        handoff={transferred}
+      />)
+    : undefined;
 
   return <WorkspacePresentationContext.Provider value={{ diagnosisHost, plansHost }}>
   <main className="ain-workbench ain-tabbed-workbench">
@@ -644,10 +725,11 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     </section>
     <QueryPanel analysisMode={effectiveAnalysisMode} onAnalysisModeChange={changeAnalysisMode} v2={v2} v2Available={v2Available} v2UnavailableReason={v2UnavailableReason}
       prefillQuestion={caseQuestion} analysisNotice={analysisNotice.key === contextKey ? analysisNotice.text : ""} referenceControls={<ReferenceWindowControls key={contextKey} state={clock} act={act} scope={scope} disabled={loading || Boolean(source.error)} />} query={visibleQuery} scenario={config.scenario} window={scope}
-      onOpenForecast={() => forecast.open()} forecastDisabled={source.status !== "ready" || clock.locked || v2Mode}
+      onOpenForecast={() => forecast.open()} forecastDisabled={source.status !== "ready" || clock.locked}
       forecastLabel={forecastEntryLabel} forecastAlertCount={forecastEntryCount} forecastResultTime={forecastEntryTime}
-      forecastReview={transferred ? <ForecastReview key={forecastReviewKey} reviewKey={forecastReviewKey} onStatusChange={reportForecastStatus} handoff={transferred} /> : undefined}
-      forecastContext={transferred ?? undefined} forecastPending={forecastPending} onForecastQuestion={askForecast} onLeaveForecast={leaveForecast}
+      forecastReview={forecastReview}
+      forecastContext={transferred ?? undefined} forecastPending={forecastPending} forecastFailed={forecastFailed}
+      onForecastQuestion={askForecast} onLeaveForecast={leaveForecast}
       disabled={!data?.metrics.length || loading || Boolean(source.error)} data={data}
       spatial={visibleSpatial.data} spatialPending={visibleSpatial.loading} spatialError={visibleSpatial.error}
       onSpatialRetry={visibleSpatial.retry} focusedApId={activeSnapshot ? activeSnapshot.focusedApId : focusedApId}

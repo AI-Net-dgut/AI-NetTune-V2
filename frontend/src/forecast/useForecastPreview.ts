@@ -13,6 +13,8 @@ export interface ForecastOpenOptions {
   targetWindow?: ForecastRequest['targetWindow'];
   question?: string;
   follow?: boolean;
+  /** V2 预测研判会保存自己的问题级记录；打开预览时可跳过重复的预测预览问题记录。 */
+  recordQuestion?: boolean;
 }
 interface Session { request: ForecastRequest; key: string }
 interface State {
@@ -64,6 +66,7 @@ export default function useForecastPreview({ clock, config, readClock }: {
     if (!current.ready || current.locked || current.viewMode === 'history') return;
     const minutes = options.horizonMinutes ?? horizonRef.current;
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > FORECAST_LIMITS.maxHorizonMinutes) return;
+    const recordQuestion = options.recordQuestion !== false;
     horizonRef.current = minutes; setHorizon(minutes);
     if (options.follow !== undefined) setFollow(options.follow);
     openedSlot.current = Math.floor(current.currentMs / stepMs);
@@ -99,7 +102,7 @@ export default function useForecastPreview({ clock, config, readClock }: {
         // （否则连续刷新会刷出同名记录、吃掉"最近 6 次/100 条"名额）。
         // 同一问题重复刷新（refresh/改时长）也不算新问题，避免"同名记录"堆积。
         // 快照仍保留在本轮会话状态里（last/result），作为证据可回看。
-        if (request.question && request.question !== previous?.question) {
+        if (request.question && request.question !== previous?.question && recordQuestion) {
           const rid = record({ kind: 'forecast', question: request.question,
             scope: { scenario: request.scenario, start: request.history.start, end: request.history.end },
             analysisTime: result.baseTime,

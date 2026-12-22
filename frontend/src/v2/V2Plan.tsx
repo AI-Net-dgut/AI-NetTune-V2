@@ -5,7 +5,8 @@ import { digestAnswer } from "./presentation";
 import { ReplyText } from "../chat/AnalysisNarrative";
 import "./V2Result.css";
 
-function SwitchToStandard({ onSwitchToV1 }: { onSwitchToV1: () => void }) {
+function SwitchToStandard({ onSwitchToV1 }: { onSwitchToV1?: () => void }) {
+  if (!onSwitchToV1) return null;
   return (
     <button type="button" className="ain-button ain-v2-plan-action" onClick={onSwitchToV1}>
       切换到标准分析
@@ -43,7 +44,7 @@ function RecommendationList({ recommendations }: { recommendations: V2Recommenda
   );
 }
 
-function PlanCandidates({ plans }: { plans: V2PlanCandidate[] }) {
+function PlanCandidates({ plans, forecast }: { plans: V2PlanCandidate[]; forecast: boolean }) {
   const [selectedId, setSelectedId] = useState(plans[0]?.id ?? "");
   const selected = plans.find(plan => plan.id === selectedId) ?? plans[0];
   if (!selected) return null;
@@ -109,23 +110,11 @@ function PlanCandidates({ plans }: { plans: V2PlanCandidate[] }) {
               )}
           </li>
         </ul>
-        <p className="ain-v2-note">以上为后端返回的结构化候选方案；参数调整与仿真交互仍请使用标准分析。</p>
-      </section>
-    </div>
-  );
-}
-
-function LimitationList({ limitations }: { limitations: string[] }) {
-  if (limitations.length === 0) return null;
-  return (
-    <div className="ain-diagnosis-sections">
-      <section className="ain-diagnosis-section is-reason">
-        <h4>分析限制</h4>
-        <ul className="ain-v2-limitations">
-          {limitations.map((limitation, index) => (
-            <li key={index}>{limitation}</li>
-          ))}
-        </ul>
+        <p className="ain-v2-note">
+          {forecast
+            ? "以上为预测候选方案；效果按历史基线仿真估算，不是未来实测。参数调整与仿真交互请在标准分析中查看。"
+            : "以上为后端返回的结构化候选方案；参数调整与仿真交互仍请使用标准分析。"}
+        </p>
       </section>
     </div>
   );
@@ -134,10 +123,14 @@ function LimitationList({ limitations }: { limitations: string[] }) {
 export default function V2Plan({
   view,
   onSwitchToV1,
+  variant = "analysis",
 }: {
   view: V2AnalysisView;
-  onSwitchToV1: () => void;
+  onSwitchToV1?: () => void;
+  /** 预测研判的方案来自预测响应，文案需说明预测口径与历史基线仿真。 */
+  variant?: "analysis" | "forecast";
 }) {
+  const forecast = variant === "forecast";
   if (view.pending) {
     return (
       <section className="ain-v2-plan" aria-label="处理建议与效果" aria-busy="true">
@@ -151,8 +144,12 @@ export default function V2Plan({
   if (!success || !data) {
     return (
       <section className="ain-v2-plan" aria-label="处理建议与效果">
-        <h3>本次深度分析未生成处理方案</h3>
-        <p className="ain-v2-note">需要候选方案、参数调整和仿真对比时，请切换到标准分析。</p>
+        <h3>{forecast ? "本次预测研判未生成处理方案" : "本次深度分析未生成处理方案"}</h3>
+        <p className="ain-v2-note">
+          {forecast
+            ? "可切换到标准分析查看可调参与仿真交互的预测方案。"
+            : "需要候选方案、参数调整和仿真对比时，请切换到标准分析。"}
+        </p>
         <SwitchToStandard onSwitchToV1={onSwitchToV1} />
       </section>
     );
@@ -171,12 +168,14 @@ export default function V2Plan({
     const showAbsence = structuredPlans.length === 0 && recommendations.length === 0;
     return (
       <section className="ain-v2-plan" aria-label="处理建议与效果">
-        {structuredPlans.length > 0 && <PlanCandidates plans={structuredPlans} />}
+        {structuredPlans.length > 0 && <PlanCandidates plans={structuredPlans} forecast={forecast} />}
         {recommendations.length > 0 && (
           <>
             <RecommendationList recommendations={recommendations} />
             <p className="ain-v2-note">
-              以上为深度分析的结构化建议；需要候选方案参数对比和仿真交互时，请切换到标准分析。
+              {forecast
+                ? "以上为预测研判建议；需要候选方案参数对比和仿真交互时，请切换到标准分析。"
+                : "以上为深度分析的结构化建议；需要候选方案参数对比和仿真交互时，请切换到标准分析。"}
             </p>
           </>
         )}
@@ -190,7 +189,6 @@ export default function V2Plan({
             </section>
           </div>
         )}
-        <LimitationList limitations={presentation?.limitations ?? []} />
         <SwitchToStandard onSwitchToV1={onSwitchToV1} />
       </section>
     );
@@ -200,8 +198,12 @@ export default function V2Plan({
   if (!digest.plan && !digest.limitations) {
     return (
       <section className="ain-v2-plan" aria-label="处理建议与效果">
-        <h3>本次深度分析未生成处理方案</h3>
-        <p className="ain-v2-note">需要候选方案、参数调整和仿真对比时，请切换到标准分析。</p>
+        <h3>{forecast ? "本次预测研判未生成处理方案" : "本次深度分析未生成处理方案"}</h3>
+        <p className="ain-v2-note">
+          {forecast
+            ? "可切换到标准分析查看可调参与仿真交互的预测方案。"
+            : "需要候选方案、参数调整和仿真对比时，请切换到标准分析。"}
+        </p>
         <SwitchToStandard onSwitchToV1={onSwitchToV1} />
       </section>
     );
@@ -214,7 +216,11 @@ export default function V2Plan({
           <section className="ain-diagnosis-section is-action">
             <h4>{digest.planTitle || "处理方案"}</h4>
             <ReplyText text={digest.plan} />
-            <p className="ain-v2-note">以上为深度分析的文字方案；需要结构化候选方案、参数调整和仿真对比时，请切换到标准分析。</p>
+            <p className="ain-v2-note">
+              {forecast
+                ? "以上为预测研判的文字方案；需要结构化候选方案、参数调整和仿真对比时，请切换到标准分析。"
+                : "以上为深度分析的文字方案；需要结构化候选方案、参数调整和仿真对比时，请切换到标准分析。"}
+            </p>
           </section>
         </div>
       ) : (
