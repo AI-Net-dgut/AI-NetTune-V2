@@ -120,22 +120,6 @@ function PlanCandidates({ plans, forecast }: { plans: V2PlanCandidate[]; forecas
   );
 }
 
-function LimitationList({ limitations, forecast }: { limitations: string[]; forecast: boolean }) {
-  if (limitations.length === 0) return null;
-  return (
-    <div className="ain-diagnosis-sections">
-      <section className="ain-diagnosis-section is-reason">
-        <h4>{forecast ? "预测口径与限制" : "分析限制"}</h4>
-        <ul className="ain-v2-limitations">
-          {limitations.map((limitation, index) => (
-            <li key={index}>{limitation}</li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
-}
-
 export default function V2Plan({
   view,
   onSwitchToV1,
@@ -205,7 +189,6 @@ export default function V2Plan({
             </section>
           </div>
         )}
-        <LimitationList limitations={presentation?.limitations ?? []} forecast={forecast} />
         <SwitchToStandard onSwitchToV1={onSwitchToV1} />
       </section>
     );

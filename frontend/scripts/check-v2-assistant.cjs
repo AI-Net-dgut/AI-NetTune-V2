@@ -621,6 +621,7 @@ function makeApi(fetchImpl) {
   assert.match(forecastResultMarkup, /预测最低频谱功率/);
   assert.match(forecastResultMarkup, /预测窗口 · 最小值 · 样本 120/);
   assert.match(forecastResultMarkup, /预测口径与限制/);
+  assert.match(forecastResultMarkup, /预测结果基于基准时刻前的历史频谱与网络指标外推，不是未来实测。/);
   assert.match(forecastResultMarkup, /以上为预测口径与限制说明，不代表未来实测结果。/);
   assert.doesNotMatch(forecastResultMarkup, /基于当前窗口证据的判断/);
   assert.doesNotMatch(forecastResultMarkup, /E001/);
@@ -640,7 +641,8 @@ function makeApi(fetchImpl) {
   assert.match(forecastPlanMarkup, /候选方案/);
   assert.match(forecastPlanMarkup, /调整 AP-03 发射功率/);
   assert.match(forecastPlanMarkup, /效果按历史基线仿真估算，不是未来实测/);
-  assert.match(forecastPlanMarkup, /预测口径与限制/);
+  assert.doesNotMatch(forecastPlanMarkup, /预测口径与限制/);
+  assert.doesNotMatch(forecastPlanMarkup, /预测结果基于基准时刻前的历史频谱与网络指标外推，不是未来实测。/);
 
   let forecastCaptured = null;
   const forecastApi = makeApi(async (url, init) => {
@@ -918,7 +920,7 @@ function makeApi(fetchImpl) {
   assert.match(planMarkup, /先确认现场状态再决定是否调整/);
   assert.match(planMarkup, /预计效果/);
   assert.match(planMarkup, /可能影响相邻区域覆盖/);
-  assert.match(planMarkup, /本次未核查现场配置与外部干扰/);
+  assert.doesNotMatch(planMarkup, /本次未核查现场配置与外部干扰/);
 
   const absentPlan = contract.parseV2Response({
     code: 0,
