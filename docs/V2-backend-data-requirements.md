@@ -280,7 +280,9 @@
 3. 再补 `plans` 与 `charts`，切换到 V1 的方案组件和证据图。
 4. 最后加 `include_debug`，把步骤、假设原始记录、校验明细和版本移出默认响应，同时迁移验收脚本。
 
-前端进展（2026-12-21 更新）：可选适配层已完成并合并（PR #7）。`data.presentation` 的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`data_quality`、`coverage`，以及顶层 `plans`、`charts`、`plan_absent_reason`、`evidence.title/summary/window/data_status/targets` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回新字段时行为不变。前端已接入数据不足状态（`insufficient_data`：状态显示“证据不足”、来源标注“未核对”）、可读证据折叠展示（仅有 `title`/`summary` 且被引用时）、`plans` 只读展示与多方案切换，以及当前窗口 V1 图表复用（按 `data.charts` 的 `kind/object_id/metric/window` 初始化，不发起新查询；`charts` 缺失、为空数组或无匹配窗口引用时回退到 `verdict`/`facts` 展示当前窗口图表）。历史回顾时间窗已放开 V2；预测研判仍只用标准分析。参数编辑与仿真交互仍使用标准分析；超出当前加载窗口的图表等后端提供序列后再处理。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
+前端进展（2026-12-21 更新）：可选适配层已完成并合并（PR #7）。`data.presentation` 的 `verdict`、`facts`、`causes`、`limitations`、`recommendations`、`data_quality`、`coverage`，以及顶层 `plans`、`charts`、`plan_absent_reason`、`evidence.title/summary/window/data_status/targets` 已可解析，并按字段回退到现有 `metrics.checks` / `hypotheses` / `answer` 章节；旧服务不返回新字段时行为不变。前端已接入数据不足状态（`insufficient_data`：状态显示“证据不足”、来源标注“未核对”）、可读证据折叠展示（仅有 `title`/`summary` 且被引用时）、`plans` 只读展示与多方案切换，以及当前窗口 V1 图表复用（按 `data.charts` 的 `kind/object_id/metric/window` 初始化，不发起新查询；`charts` 缺失、为空数组或无匹配窗口引用时回退到 `verdict`/`facts` 展示当前窗口图表）。历史回顾时间窗已放开 V2；V2 结果已写入“分析记录”并可回放结论、可读证据和方案（当前窗口图表不随记录回放）。预测研判已在 2026-12-23 接入 V2 预测接口（见 9.2），深度分析模式下展示预测结论、候选方案与预测图表，标准分析仍可回退；预测图表序列随响应保存并可在记录页回放，缺失时不回退历史实测。参数编辑与仿真交互仍使用标准分析。字段映射与回退规则见 [V2-frontend-contract.md](V2-frontend-contract.md)。前端检查：`node frontend/scripts/check-v2-assistant.cjs`。
+
+`include_debug` 兼容确认（2026-12-21）：前端主界面不依赖 `steps`、`initial_violations`、`hypotheses`、`hypothesis_summary`、`versions`/`evidence[].versions` 或 `answer_validation` 的详细校验明细；默认响应保留 `presentation`、`answer`、可读 `evidence`、`plans`、`charts`、`answer_validation.ok`、`retry_count` 即可。请保留 `evidence[].id/tool/status/cited`（用于选择已引用证据并展示来源）以及基本响应结构 `code/message/data.status`。`metrics.checks`/`hypotheses` 仅作为旧服务缺少 `presentation` 时的回退；数据不足时前端已依据 `presentation.verdict.status`/`data_quality.data_status` 显示“未核对”，不再依赖 `answer_validation.metrics.status`。
 
 长期可以统一到一个响应契约：在 `/api/agent/chat` 增加 `analysis_mode="deep"`，返回同一份“V1 结构化结果 + `presentation`”，前端无需区分两套数据模型。短期不建议前端同时请求 V1 和 V2 再拼结果：会有双倍时延、模型结论不一致和证据编号/窗口口径不一致的风险。
 
@@ -331,24 +333,24 @@
 - 本地确定性 AP-03 回放（`python scripts/check_v2_ap03.py`）：`code=0`、15 项核对、2 个候选方案、2 个图表引用，全部检查通过。
 - 真实大模型前端复测需在本机后端启动并配置 `LLM_API_KEY` 后补跑。
 
-## 9. 全流程 V2 的剩余缺口（2026-12-21）
+## 9. 全流程 V2 的剩余缺口（2026-12-21；9.2/9.3 于 2026-12-23 更新）
 
 ### 9.1 历史回顾
 
 - V2 接口只接收窗口，不区分当前/历史；前端已放开历史回顾时间窗的 V2 使用，不需要后端新增字段。
-- V2 结果暂未写入“分析记录”页，分析记录和回放仍只覆盖 V1；如需保存/回放 V2 结果，需前端补记录持久化与展示。
+- V2 结果已写入浏览器“分析记录”页，可回放结论、可读证据、候选方案与建议；当前窗口图表不随记录回放（与现有 V1 分析记录一致），不需要后端新增字段。
 
-### 9.2 预测研判（需要后端/算法）
+### 9.2 预测研判（2026-12-23 后端/算法基础接口已完成，前端已接入）
 
-1. **预测上下文**：在 V2 请求中加入 `forecast_id`、`base_time`、`horizon_minutes`、`target_window` 等字段，或由后端按 `forecast_id` 读取预测缓存。
-2. **预测工具接入**：V1 已有预测接口和 `forecast` 工具，但当前 V2 的 `TOOLS` 白名单不含 `forecast`；需接入 V2 编排并产出结构化预测证据（不能当作实测证据）。
-3. **展示层与方案**：`build_presentation`、`build_readable_evidence`、`build_charts` 等需支持预测 verdict、预期值、预测窗口、不确定性/限制、预测图表与方案；无法预测时仍返回 `insufficient_data`。
-4. **校验口径**：区分预测基准窗口、预测窗口与实测证据；未来窗口不能按历史 `data_range` 直接判 40901。
-5. **预测图表数据**：预测窗口超出当前已加载历史范围时，需提供降采样序列或图表数据接口。
-6. 前端在以上契约确定后再传预测上下文、启用预测场景 V2 入口并展示预测结果。
+1. **预测上下文（已完成）**：`POST /api/forecast/preview` 取得 `data.id`，再以 `forecast_id` 调用 `POST /api/v2/agent/forecast/chat`；请求另可带 `alert_id`、`target_window`、`include_debug`。不接受客户端指定 `base_time` 或 `horizon_minutes`。同一进程内有效，快照失效返回 `409/40903`，要求重新预览。契约见 [V2-forecast-bridge.md](V2-forecast-bridge.md)。
+2. **预测工具接入与校验（已完成）**：预测工具仅在预测请求内注册；后端校验预测上下文、风险标识、时间窗口和证据来源，区分历史实测、未来预测和方案仿真。前端不发送 `window_start/window_end`，也不按当前窗口实测证据重算预测数值。
+3. **展示层与方案（已完成）**：预测 verdict、事实、限制、数据质量、可读证据、候选方案和预测图表由展示层返回；前端复用 V2 组件并以预测口径展示。方案只读，效果按历史基线仿真估算，不是未来实测；参数编辑和仿真交互仍使用标准分析。
+4. **预测图表数据（已完成）**：`charts[]` 的 `forecast_coverage` / `forecast_trend` 携带 `series.history/predicted` 及阈值、区间等字段。前端直接绘制这些序列；预测图表缺失、为空、只有历史点或缺少可用预测点时不会回退到当前窗口历史实测图。
+5. **数据不足（已完成）**：预测数据不足返回 `code=0`、`presentation.verdict.status=insufficient_data`，方案和图表为空；前端显示“预测数据不足”和“未核对”，不编造预测或方案。
+6. **前端记录与回放（已完成）**：预测研判 V2 以 `forecast-analysis`、`mode=v2` 保存响应及预测上下文，历史页可回放结论、证据、方案和预测图表；标准分析预测研判保持原样。后续仍需在配好 `LLM_API_KEY` 的本机后端做真实模型复测，并持续验证数据变化后的样例预期。
 
 ### 9.3 图表覆盖（需要后端/算法补数据）
 
-- 当前 `build_charts` 只覆盖 `query_kpi`、`fault_diagnosis`（需有 `hourly_trend`）、`compare_windows`、`get_heatmap`、`get_topology`、`simulate_plan_candidates`；`query_spectrum`、`analyze_user_impact`、`run_registered_test`、`retrieve_cases` 等不会产生图表引用。
-- 如需频谱、用户影响、假设检验等专用图，需为对应工具补 `charts` 引用及前端可用的序列；新增 `kind` 需前后端共同约定。
-- 当前窗口图表前端已可回退显示；基准窗口、预测窗口等超出当前加载范围的图表仍需后端提供序列或专用接口。
+- 2026-12-23 起 `build_charts` 已覆盖 `forecast`（`forecast_coverage` / `forecast_trend`，内嵌 `series.history/predicted`）、`fault_diagnosis`（`hourly_trend`）、`compare_windows`、`query_spectrum`、`analyze_user_impact`、`run_registered_test`、`get_heatmap`、`get_topology`、`simulate_plan_candidates`、`query_kpi`；前端 `parseChart` 已保留 `series` 及 `threshold`、`criterion`、`has_interval`、`related_alert_ids`、`band_count`、`source` 等扩展字段。
+- 预测图表已由前端专用组件消费 `series`；其余工具图表仍复用 V1 当前窗口渲染或等待专用渲染。新增 `kind` 或扩展字段需前后端共同约定。
+- 当前窗口图表前端已可回退显示；基准窗口等超出当前加载范围的图仍需专用渲染；预测窗口图表使用响应内序列，不回退当前窗口实测。

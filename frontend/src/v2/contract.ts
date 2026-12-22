@@ -188,6 +188,19 @@ export interface V2PlanCandidate {
   source: string;
 }
 
+export interface V2ChartThreshold {
+  metric: string;
+  value: number | null;
+  unit: string;
+  operator: string;
+  label: string;
+}
+
+export interface V2ChartCriterion {
+  min_ratio?: number;
+  min_minutes?: number;
+}
+
 export interface V2Chart {
   kind: string;
   object_type: string;
@@ -195,6 +208,20 @@ export interface V2Chart {
   metric: string;
   window: V2WindowRange | null;
   evidence_ids: string[];
+  /**
+   * 预测图表携带降采样序列；其它图表（对比、频谱、用户影响、假设检验）
+   * 也使用同名扩展字段。保留原始对象，由对应图表组件按类型校验。
+   */
+  series?: unknown;
+  forecast_window?: V2WindowRange | null;
+  source?: string;
+  unit?: string;
+  threshold?: V2ChartThreshold | null;
+  criterion?: V2ChartCriterion | null;
+  has_interval?: boolean;
+  related_alert_ids?: string[];
+  band_count?: number | null;
+  series_id?: string;
 }
 
 /**
@@ -646,6 +673,32 @@ function parsePlanCandidate(value: unknown, index: number): V2PlanCandidate | nu
   };
 }
 
+function parseChartThreshold(value: unknown): V2ChartThreshold | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const threshold: V2ChartThreshold = {
+    metric: asString(source.metric),
+    value: asNumber(source.value),
+    unit: asString(source.unit),
+    operator: asString(source.operator),
+    label: asString(source.label),
+  };
+  return Object.values(threshold).some(item => item !== null && item !== "")
+    ? threshold
+    : null;
+}
+
+function parseChartCriterion(value: unknown): V2ChartCriterion | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const criterion: V2ChartCriterion = {};
+  const minRatio = asNumber(source.min_ratio);
+  const minMinutes = asNumber(source.min_minutes);
+  if (minRatio !== null) criterion.min_ratio = minRatio;
+  if (minMinutes !== null) criterion.min_minutes = minMinutes;
+  return Object.keys(criterion).length > 0 ? criterion : null;
+}
+
 function parseChart(value: unknown): V2Chart | null {
   const source = asRecord(value);
   if (!source) return null;
@@ -653,7 +706,7 @@ function parseChart(value: unknown): V2Chart | null {
   const objectId = asString(source.object_id);
   const metric = asString(source.metric);
   if (!kind && !objectId && !metric) return null;
-  return {
+  const chart: V2Chart = {
     kind,
     object_type: asString(source.object_type),
     object_id: objectId,
@@ -661,6 +714,26 @@ function parseChart(value: unknown): V2Chart | null {
     window: parseWindowRange(source.window),
     evidence_ids: asStrings(source.evidence_ids),
   };
+  if (source.series !== undefined) chart.series = source.series;
+  const forecastWindow = parseWindowRange(source.forecast_window);
+  if (forecastWindow) chart.forecast_window = forecastWindow;
+  const chartSource = asString(source.source);
+  if (chartSource) chart.source = chartSource;
+  const unit = asString(source.unit);
+  if (unit) chart.unit = unit;
+  const threshold = parseChartThreshold(source.threshold);
+  if (threshold) chart.threshold = threshold;
+  const criterion = parseChartCriterion(source.criterion);
+  if (criterion) chart.criterion = criterion;
+  if (typeof source.has_interval === "boolean") chart.has_interval = source.has_interval;
+  if (Array.isArray(source.related_alert_ids)) {
+    chart.related_alert_ids = asStrings(source.related_alert_ids);
+  }
+  const bandCount = asNumber(source.band_count);
+  if (bandCount !== null) chart.band_count = bandCount;
+  const seriesId = asString(source.series_id);
+  if (seriesId) chart.series_id = seriesId;
+  return chart;
 }
 
 export function parseV2Data(value: unknown): V2Data {

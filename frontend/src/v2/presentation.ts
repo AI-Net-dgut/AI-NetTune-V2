@@ -63,6 +63,7 @@ const STAT_LABELS: Record<string, string> = {
 const PERIOD_LABELS: Record<string, string> = {
   current_window: "当前窗口",
   baseline_window: "基准窗口",
+  forecast_window: "预测窗口",
 };
 
 export interface MetricFact {

@@ -84,6 +84,12 @@
 .ain-v2-plan-action {
   margin-top: 12px;
 }
+.ain-forecast-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
 .ain-v2-failure {
   display: flex;
   align-items: flex-start;

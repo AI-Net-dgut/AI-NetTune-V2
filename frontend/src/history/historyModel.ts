@@ -1,12 +1,24 @@
 import type { HistoryRecord } from './store';
 import type { Diagnosis, MetricKey, QueryScope } from '../types/backend';
 import type { GoalAssessment, PlanSubject } from '../types/plan';
+import type { V2Response } from '../v2/contract';
 import { parseGoal, parseSubject } from '../services/userExperience';
 
 export const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 export const text = (value: unknown): string => typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+export function isV2ForecastRecord(record: Pick<HistoryRecord, 'kind' | 'mode' | 'payload'>): boolean {
+  return record.kind === 'forecast-analysis' && (record.mode === 'v2' || object(record.payload).v2 === true);
+}
+export function isV2Record(record: Pick<HistoryRecord, 'kind' | 'mode' | 'payload'>): boolean {
+  return (record.kind === 'analysis' && (record.mode === 'v2' || object(record.payload).v2 === true))
+    || isV2ForecastRecord(record);
+}
+export function v2RecordResponse(record: HistoryRecord): V2Response | null {
+  const response = object(object(record.payload).response);
+  return Object.keys(response).length ? response as unknown as V2Response : null;
+}
 export interface QuestionEntry { record: HistoryRecord; members: HistoryRecord[] }
 // 问题级记录（会作为列表根）：分析问答、预测研判，以及 archivePlan 之外的三类归档
 // （预测预览 / 空间态势 / 回测）。
@@ -249,6 +261,18 @@ export function recordContent(entry: QuestionEntry) {
     future: object(object(p.handoff).targetWindow ?? object(p.handoff).forecast), malformed: !Object.keys(p).length };
 }
 export function searchable(entry: QuestionEntry): string {
-  return [entry.record.question, entry.record.createdAt, entry.record.analysisTime, object(entry.record.scope).start, object(entry.record.scope).end,
-    ...recordContent(entry).plans.map(p => p.name)].map(text).join(' ').toLowerCase();
+  const base = [entry.record.question, entry.record.createdAt, entry.record.analysisTime, object(entry.record.scope).start, object(entry.record.scope).end];
+  if (isV2Record(entry.record)) {
+    const data = object(v2RecordResponse(entry.record)?.data);
+    const presentation = object(data.presentation);
+    const verdict = object(presentation.verdict);
+    const facts = array(presentation.facts).map(fact => {
+      const item = object(fact);
+      return [text(item.object_id), text(item.label), text(item.value), text(item.unit)].join(' ');
+    });
+    const plans = array(data.plans).map(plan => text(object(plan).name));
+    return [...base, text(data.answer), text(verdict.label), text(verdict.summary), ...facts, ...plans]
+      .map(text).join(' ').toLowerCase();
+  }
+  return [...base, ...recordContent(entry).plans.map(p => p.name)].map(text).join(' ').toLowerCase();
 }
