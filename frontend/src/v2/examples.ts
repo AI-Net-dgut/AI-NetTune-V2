@@ -36,4 +36,9 @@ export const V2_EXAMPLES: V2Example[] = [
     hint: "当前与上一时段吞吐",
     question: "当前整网吞吐量和上一时段相比有什么变化？",
   },
+  {
+    label: "未来风险",
+    hint: "预测未来120分钟风险",
+    question: "预测未来120分钟可能出现的网络风险，说明依据并给出预防方案。",
+  },
 ];

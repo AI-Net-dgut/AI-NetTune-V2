@@ -52,6 +52,8 @@ function failRequire(id) {
 
 const contract = loadTs('src/v2/contract.ts', failRequire);
 const presentation = loadTs('src/v2/presentation.ts', failRequire);
+const examples = loadTs('src/v2/examples.ts', failRequire);
+const questionIntent = loadTs('src/replay/questionIntent.ts', failRequire);
 const forecastCharts = loadTs('src/v2/forecastCharts.ts', id => {
   if (id === '../services/backend') {
     return {
@@ -724,6 +726,10 @@ function makeApi(fetchImpl) {
   assert.match(forecastSearch, /ap-03 预计弱覆盖风险/);
   assert.match(forecastSearch, /频谱功率/);
   assert.match(forecastSearch, /调整 ap-03 发射功率/);
+
+  const futureExample = examples.V2_EXAMPLES.find(example => questionIntent.needsFutureForecast(example.question));
+  assert.ok(futureExample, 'V2 示例应包含未来问题，便于从输入框进入预测预览');
+  assert.match(futureExample.question, /未来\s*120\s*分钟/);
 
   const presentationResponse = contract.parseV2Response({
     code: 0,

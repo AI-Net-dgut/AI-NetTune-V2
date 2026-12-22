@@ -225,8 +225,40 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     if (useV2) {
       const key = replayContextKey(current);
       if (needsFutureForecast(message)) {
-        setAnalysisNotice({ key, text: "深度分析暂不支持未来预测问题；请使用标准分析。" });
-        return;
+        const sentMasterTime = formatReplayTime(current.currentMs);
+        const future = resolveForecastQuestion(message, {
+          knownTime: sentMasterTime,
+          baseTime: FORECAST_CONFIG.responseProfile === "main4"
+            ? minuteForecastRequest(viewScope(config, current), forecast.horizonMinutes).baseTime
+            : viewScope(config, current).end,
+          defaultHorizonMinutes: forecast.horizonMinutes,
+          maxHorizonMinutes: FORECAST_LIMITS.maxHorizonMinutes,
+        });
+        if (future.kind === "error") {
+          setAnalysisNotice({ key, text: `${future.message} 本次未发送，查看范围未改变。` });
+          return;
+        }
+        if (future.kind === "forecast") {
+          if (current.viewMode === "history") {
+            setAnalysisNotice({ key, text: "历史回顾期间不提供未来预测，请返回当前后再提问。" });
+            return;
+          }
+          if (current.viewMode === "live") act({ type: "freeze" });
+          const next = readClock();
+          clearContext(replayContextKey(next));
+          setAnalysisNotice({
+            key: replayContextKey(next),
+            text: `已固定查看时刻并打开预测预览，预测未来${future.horizonMinutes}分钟。${future.targetWindow ? `关注：${future.targetWindow.start} — ${future.targetWindow.end}。` : ""}主时钟保持原播放状态。`,
+          });
+          forecast.open({
+            horizonMinutes: future.horizonMinutes,
+            targetWindow: future.targetWindow,
+            question: message,
+            follow: false,
+            recordQuestion: false,
+          });
+          return;
+        }
       }
       if (!data?.metrics.length) {
         setAnalysisNotice({ key, text: "当前窗口暂无可用采样，无法发起深度分析；请调整范围后重试。" });
@@ -410,7 +442,13 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         defaultHorizonMinutes: horizon, maxHorizonMinutes: FORECAST_LIMITS.maxHorizonMinutes });
       if (future.kind === 'error') return future.message;
       if (future.kind !== 'forecast') return '请使用“预测未来60分钟”等明确范围，或点击“调整预测范围”。';
-      forecast.open({ horizonMinutes: future.horizonMinutes, targetWindow: future.targetWindow, question: message, follow: false });
+      forecast.open({
+        horizonMinutes: future.horizonMinutes,
+        targetWindow: future.targetWindow,
+        question: message,
+        follow: false,
+        recordQuestion: effectiveAnalysisMode !== 'v2',
+      });
       return '';
     }
     // 普通追问原样保留预测轮次、所选预警、基准与关注时段。

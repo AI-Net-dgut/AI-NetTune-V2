@@ -176,11 +176,13 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
   const diagnosisQuestion = query.diagnosisQuestion || (result === analysis ? query.question : "");
 
   const questionTime = Boolean(replay?.canAnalyzeQuestionTime && (hasHistoryTimeHint(draft) || needsFutureForecast(draft)));
+  // 未来问题在 V2 下会先打开预测预览，不依赖当前窗口采样；当前窗口暂无采样时也允许发送。
+  const v2FutureRequest = v2Mode && needsFutureForecast(draft) && Boolean(replay?.canAnalyzeQuestionTime);
   // 跟随当前时不再禁用发送：点击发送会自动固定当前时刻（见 WorkbenchPage.submitAnalysis）
   const sendBlocked = forecastMode
     ? forecastPending || !onForecastQuestion
     : v2Mode
-      ? disabled || dataLoading || Boolean(dataError) || v2.pending
+      ? (disabled && !v2FutureRequest) || dataLoading || Boolean(dataError) || v2.pending
       : (disabled && !questionTime) || dataLoading || Boolean(dataError) || query.pending;
   const statusTone = activeError || dataError || forecastFailed
     ? "error"
@@ -198,14 +200,14 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
       return;
     }
     if (v2Mode) {
-      if (!message.trim() || disabled || dataLoading || dataError || v2.pending) return;
-      if (currentEmpty) {
-        setSendNotice("当前统计窗口暂无采样，暂不能发起深度分析；请调整范围后重试。");
-        return;
-      }
-      if (needsFutureForecast(message)) {
-        setSendNotice("深度分析暂不支持未来预测问题；请使用标准分析。");
-        return;
+      const future = needsFutureForecast(message);
+      if (!message.trim() || dataLoading || dataError || v2.pending) return;
+      if (!future) {
+        if (currentEmpty) {
+          setSendNotice("当前统计窗口暂无采样，暂不能发起深度分析；请调整范围后重试。");
+          return;
+        }
+        if (disabled) return;
       }
       setSendNotice("");
       setEvidenceSelection(null);
@@ -428,7 +430,9 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
       </div>
       {v2Selected && (
         <span className="ain-ai-mode-note">
-          {forecastMode ? "预测研判：使用本次预测快照，预测图表缺失时不回退历史实测" : "仅支持校园单窗口；支持历史时间窗"}
+          {forecastMode
+            ? "预测研判：使用本次预测快照，预测图表缺失时不回退历史实测"
+            : "仅支持校园单窗口；支持历史时间窗；输入未来问题会打开预测预览"}
         </span>
       )}
       {!v2Selected && !v2Available && v2UnavailableReason && <span className="ain-ai-mode-note">{v2UnavailableReason}</span>}
@@ -458,9 +462,9 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
     {!forecastMode && analysisNotice && <p className="ain-ai-warning" role="status">{analysisNotice}</p>}
 
     <div className="ain-query-examples" aria-label={forecastMode ? "预测问题示例" : v2Mode ? "深度分析问题示例" : "问题示例"}>
-      {exampleList.map(item => <button className="ain-query-example" key={item.label} type="button" disabled={forecastPending || activePending || (!v2Mode && historical && needsFutureForecast(item.question))}
+      {exampleList.map(item => <button className="ain-query-example" key={item.label} type="button" disabled={forecastPending || activePending || (historical && needsFutureForecast(item.question))}
         onClick={() => { setSendNotice(""); setDraft(v2Mode ? item.question : `${scenario}：${item.question}`); inputRef.current?.focus(); }}>
-        <strong>{item.label}</strong><span>{item.hint}{!v2Mode && historical && needsFutureForecast(item.question) && <small className="ain-example-pending">历史不可用</small>}</span></button>)}
+        <strong>{item.label}</strong><span>{item.hint}{historical && needsFutureForecast(item.question) && <small className="ain-example-pending">历史不可用</small>}</span></button>)}
     </div>
     <form className="ain-query-form" onSubmit={event => { event.preventDefault(); send(); }}>
       <div className="ain-query-composer"><textarea id="ain-question" ref={inputRef} rows={2} maxLength={v2Selected ? 1000 : 500} value={draft} disabled={activePending || forecastPending}
