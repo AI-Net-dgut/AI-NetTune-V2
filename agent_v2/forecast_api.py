@@ -1,4 +1,5 @@
 """预测专用只读入口。普通分析的工具白名单与实测校验保持原样。"""
+from copy import deepcopy
 from datetime import datetime
 import json
 import logging
@@ -126,7 +127,7 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
             if not isinstance(result, dict) or result.get("code") != 0:
                 raise ValueError("方案接口未能读取同一快照")
             plans = result["data"]
-            originals.extend(plans.get("plans") or [])
+            originals.extend(deepcopy(plans.get("plans") or []))
         return summarize({**p, "alerts": alerts}, plans_payload=plans, target_window=target)
 
     registry = ToolRegistry()
@@ -183,9 +184,9 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
         answer += " " + "".join(lines[i] for i in ids)
         answer += " 风险等级不代表发生概率，预测结果并非未来实测。"
         extra, comparison = attach(view, plans, req.message, d, originals)
-        if comparison["status"] == "invalid":
+        if comparison["status"] in ("invalid", "declined"):
             plans = []
-            bundle["plan_absent_reason"] = extra
+            bundle["plan_absent_reason"] = extra or "按本次提问要求不展示候选方案。"
             charts = [c for c in charts if str(c.get("kind","")).startswith("forecast_")]
         if extra:
             answer += "\n" + extra

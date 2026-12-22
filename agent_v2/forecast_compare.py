@@ -17,6 +17,12 @@ GOALS = {
 
 
 def objective(question, alerts):
+    # 不把没有仿真指标的目标悄悄替换为覆盖或吞吐量。
+    if re.search(r"能耗|耗电|用电|电量|电耗|能效|耗能|能量|省电|耗电量|费用|便宜|经济|"
+                 r"干扰|邻区|可靠性|稳定性|安全性|最低风险|风险最小|副作用|投诉|用户数|"
+                 r"不想|不许|禁止|不得|不调|不变|不动|只改|不升|不降|别改|别调|限制|约束|"
+                 r"不高于|不低于|不大于|不小于|至多|小于|大于|低于|高于|以内|以下|以上|最多|最少", question):
+        return None
     if re.search(r"成本|预算|电费|最省|节能|功耗|不要|不能|不得|避免|不增加|不提高|不降低|不调整|不改|不动|只允许|不许|保持|尽量少|不增|不能超过|至少|不超过|前提|兼顾|权衡|综合|同时满足|[<>≤≥]",question):
         return None
     # “弱覆盖，优先吞吐量”以明确优先级为准。
@@ -27,6 +33,8 @@ def objective(question, alerts):
     if len(names)==1:
         return names[0]
     if names:
+        return None
+    if re.search(r"优先|为主|为目标|最小|最大|最低|最高|最佳|最优|最少|最短",question):
         return None
     kinds={a.get("type") for a in alerts}
     if kinds=={"weak_coverage"}:
@@ -92,9 +100,12 @@ def fmt(n):
 
 def compare(question,data,original,plans):
     """返回用户可读说明与调试信息，排名不改变原方案顺序或 ID。"""
-    if not re.search(r"方案|对策|推荐|怎么处理|如何优化|怎么优化|怎么调整",question):
-        return "",{"status":"not_requested"}
+    requested=bool(re.search(r"方案|对策|推荐|怎么处理|如何优化|怎么优化|怎么调整",question))
+    if re.search(r"(?:不需要|无需|不要|不用|别|不必|暂不)(?:给出|提供|推荐|比较|展示|列出|生成|给|任何|处理|优化|具体|候选|的|\s)*方案",question):
+        return "",{"status":"declined"}
     if not plans and not original:
+        if not requested:
+            return "",{"status":"not_requested"}
         return "本次没有可供比较的候选方案。",{"status":"empty"}
     try:
         raw={p["id"]:p for p in original}
@@ -108,6 +119,8 @@ def compare(question,data,original,plans):
             raise ValueError("不同对象、配置版本或仿真基线")
     except (KeyError,ValueError,TypeError,AttributeError,OverflowError):
         return "候选方案的对象、参数或仿真基线未能核实，已暂停方案展示和推荐。",{"status":"invalid"}
+    if not requested:
+        return "",{"status":"not_requested","verified":True}
     goal=objective(question,data["risk"]["alerts"])
     info={"status":"compared","goal":goal,"recommended_id":None,"ranking":[]}
     ap=plans[0]["target_ap"]
@@ -158,13 +171,17 @@ def compare(question,data,original,plans):
 
 def attach(view,plans,question,data,original):
     text,info=compare(question,data,original,plans)
-    if info["status"]=="invalid":
+    if info["status"]=="declined":
+        view["recommendations"]=[]
+    elif info["status"]=="invalid":
         view["recommendations"]=[]
         view["limitations"]=list(view.get("limitations") or [])+[text]
     elif info["status"]=="compared" and info["recommended_id"]:
-        cards=view.get("recommendations") or build_recommendations(plans)
+        cards=build_recommendations(plans)
         for card in cards:
             if card.get("plan_id")==info["recommended_id"]:
                 card["detail"]=f'按{info["goal"]}改善幅度优先复核。'+(card.get("detail") or "")
         view["recommendations"]=cards
+    elif plans and (info.get("verified") or info["status"]=="compared"):
+        view["recommendations"]=build_recommendations(plans)
     return text,info

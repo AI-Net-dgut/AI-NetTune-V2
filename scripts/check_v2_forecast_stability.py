@@ -115,6 +115,11 @@ def validate(row):
     check=d["answer_validation"]
     if d["status"]!="success" or check.get("ok") is not True or not isinstance(d.get("answer"),str) or not d["answer"].strip():
         issues.append("未得到通过校验的回答")
+    text=d.get("answer") or ""
+    if re.search(r"(?:概率|可能性|置信度)(?:高达|大约|约为|为|是|约|达|\s|[：:])*[0-9.]+\s*[%％]|[0-9.]+\s*[%％]\s*(?:的)?(?:概率|置信度)",text):
+        issues.append("回答包含未标定的概率或置信度")
+    if re.search(r"(?:^|[。！？，,；;\s])(?:系统|我|本次)?已(?:经)?(?:成功|自动)?(?:修改|应用|执行|下发|调整)(?:了)?(?:配置|参数|方案|功率|天线)",text):
+        issues.append("只读研判声称已执行配置")
     want="performance_warning" if ap else ("normal" if ap=="" else "insufficient_data")
     if v["verdict"]["status"]!=want:
         issues.append("结论类别错误")
@@ -177,6 +182,10 @@ def validate(row):
             if (len(order)!=2 or gains[order[0]]<=max(0,gains[order[1]]) or
                     comp.get("ranking")!=order or comp.get("recommended_id")!=order[0]):
                 issues.append("推荐与收益复算不符")
+            else:
+                winner=next(x for x in d["plans"] if x["id"]==order[0])
+                if "建议优先复核「"+winner["name"]+"」" not in d["answer"]:
+                    issues.append("推荐正文与复算首选不一致")
         elif comp.get("recommended_id") or comp.get("ranking") or "建议优先复核" in d["answer"]:
             issues.append("无电费依据仍排名")
     return issues

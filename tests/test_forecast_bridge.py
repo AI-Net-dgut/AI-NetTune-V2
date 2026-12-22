@@ -40,7 +40,9 @@ class TestForecastBridge(unittest.TestCase):
 
     def test_snapshot(self):
         d = self.go()["data"]
-        self.assertEqual(d["plans"], [1,2])
+        # 旧桩只有整数，不能成为已核实的方案。完整正例见 test_forecast_audit。
+        self.assertEqual(d["plans"], [])
+        self.assertIn("未能核实", d["plan_absent_reason"])
         self.assertEqual(d["evidence"][0]["window"], FULL)
         self.assertNotIn("steps",d)
         self.assertIn("40 Mbps",d["answer"])
