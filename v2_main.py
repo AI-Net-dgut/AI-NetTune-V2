@@ -3,3 +3,6 @@ from main import app
 from agent_v2.api import router
 
 app.include_router(router)
+
+from agent_v2.forecast_api import router as forecast_router
+app.include_router(forecast_router)
