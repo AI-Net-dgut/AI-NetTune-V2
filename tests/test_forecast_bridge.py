@@ -15,7 +15,7 @@ def summary(p, *, plans_payload, target_window):
                 scenario=p["scenario"], forecast_id=p["id"], forecast_window=p["forecast"],
                 history_window=p["history"], target_window=target_window, base_time=p["baseTime"],
                 risk={"alerts": p["alerts"]}, plans=(plans_payload or {}).get("plans", []),
-                metrics=[dict(label="吞吐量", unit="Mbps", predicted_mean=40)])
+                metrics=[dict(object_id="AP-03", label="吞吐量", unit="Mbps", predicted_mean=40)])
 
 
 def present(r, **kwargs):

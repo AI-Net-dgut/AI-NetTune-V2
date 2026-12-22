@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .forecast_review import finite, focus_metrics, investigate, requested_aps
 from .evidence import EvidenceManager
 from .executor import ToolExecutor
 from .presentation import build_presentation_payload
@@ -71,16 +72,16 @@ def choose(question, lines, call):
     return list(range(min(3, len(lines)))), 1, "rules"
 
 
-def claims(data, target, scoped):
+def claims(data, target, scoped, message):
     lines = []
     for a in data["risk"]["alerts"][:20]:
         start, end = max(a["start"], target["start"]), min(a["end"], target["end"])
         lines.append(f'{a["target"]} 在 {start} 至 {end} 预计有{a.get("type_label") or "越阈风险"}。')
     # 子窗口不得借用完整窗口的均值。
     if not scoped:
-        for m in data.get("metrics", [])[:16]:
+        for m in focus_metrics(data, message)[:16]:
             value = m.get("predicted_mean")
-            if value is not None and m.get("unit") and m.get("label"):
+            if finite(value) and m.get("unit") and m.get("label"):
                 lines.append(f'{m.get("object_id") or "整网"} {m["label"]}预测均值为 {value} {m["unit"]}。')
     return lines
 
@@ -103,6 +104,10 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
               and a["start"] <= target["end"] and a["end"] >= target["start"]]
     if req.alert_id and not alerts:
         return error(400, 40001, "风险编号不存在或与关注时段不相交")
+    asked = requested_aps(req.message)
+    targets = {a["target"] for a in alerts}
+    if p["status"] == "ready" and asked and targets and asked != targets:
+        return error(400, 40001, "提问对象与告警范围不一致，请选择对应接入点的告警后再研判")
     if not callable(summarize):
         return error(503, 50302, "尚未安装预测摘要模块，请同步算法层代码")
     scoped = target != full or bool(req.alert_id)
@@ -157,7 +162,10 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
     if scoped and not insufficient:
         view["facts"] = []
         view.setdefault("limitations", []).append("仅筛选相交告警，图表仍为完整预测窗口，未重新计算局部统计。")
-    lines = [] if insufficient else claims(d, target, scoped)
+    if not scoped and not insufficient and (targets or asked):
+        # 保留所有图表供前端切换。关键数据卡只采用相关对象。
+        view["facts"] = [f for f in view.get("facts", []) if f.get("object_id") in (targets or asked)]
+    lines = [] if insufficient else claims(d, target, scoped, req.message)
     ids, retry, mode = choose(req.message, lines, call)
     answer = verdict.get("summary") or verdict.get("label") or d.get("message")
     if not answer:
@@ -171,16 +179,26 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
         answer += " 风险等级不代表发生概率，预测结果并非未来实测。"
         if plans:
             answer += f" 共 {len(plans)} 个候选方案，效果按历史基线仿真估算。"
+    review = investigate(req, [] if insufficient else d["risk"]["alerts"], hist, call)
+    if backend._FORECAST_CACHE.get(p["id"]) is not p:
+        return error(409, 40903, "预测快照已变化，请重新预览")
+    if review["notes"]:
+        answer += f'\n历史核查（{hist["start"]} 至 {hist["end"]}）' + "".join(review["notes"])
+    if review["limitations"]:
+        view["limitations"] = list(view.get("limitations") or []) + review["limitations"]
+        answer += " ".join(review["limitations"])
     meta = next((x for x in bundle["evidence_meta"] if x.get("id") == "E001"), {})
     ev = {**meta, "id": "E001", "tool": "forecast", "status": "success", "cited": True,
           "window": target, "data_status": expected, "versions": row["versions"]}
-    check = {"ok": True, "violations": [], "cited_evidence": ["E001"],
-             "valid_evidence": ["E001"], "window": {"status": "passed", "forecast": full,
+    evidence = [ev] + review["evidence"]
+    cited = [e["id"] for e in evidence]
+    check = {"ok": True, "violations": [], "cited_evidence": cited,
+             "valid_evidence": cited, "window": {"status": "passed", "forecast": full,
              "target": target, "history": hist}, "selection": ids, "mode": mode}
     data = dict(status="success", answer=answer.strip(), presentation=view, plans=plans,
                 charts=charts, plan_absent_reason=bundle.get("plan_absent_reason"),
-                evidence=[ev], versions=row["versions"], retry_count=retry, tool_calls=1,
-                steps=[{"tool": "forecast", "evidence_id": "E001", "status": "success"}],
+                evidence=evidence, versions=row["versions"], retry_count=retry, tool_calls=1+len(review["steps"]),
+                steps=[{"tool": "forecast", "evidence_id": "E001", "status": "success"}] + review["steps"],
                 answer_validation=check)
     return response_view({"code": 0, "message": "数据不足" if insufficient else "预测研判完成",
                           "data": data}, include_debug=req.include_debug)
