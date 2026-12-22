@@ -9,7 +9,8 @@ import ForecastPlans from "./ForecastPlans";
 import type { ForecastAnalysis, ForecastHandoff } from "./types";
 
 export default function ForecastReview({ handoff, reviewKey = '', onStatusChange }: {
-  handoff: ForecastHandoff; reviewKey?: string; onStatusChange?: (key: string, pending: boolean) => void;
+  handoff: ForecastHandoff; reviewKey?: string;
+  onStatusChange?: (key: string, pending: boolean, failed?: boolean) => void;
 }) {
   const workspace = useContext(WorkspacePresentationContext);
   const [reviewRecordId, setReviewRecordId] = useState<string>("");
@@ -27,11 +28,11 @@ export default function ForecastReview({ handoff, reviewKey = '', onStatusChange
         const recordId = record({kind:"forecast-analysis",createdAt:submittedAt,parentId:forecastRecordIds.get(result),question:question||alert?.title||"预测风险详细研判",scope:{scenario:result.scenario,start:result.history.start,end:result.history.end},analysisTime:result.baseTime,status:"completed",payload:{handoff,reply:reply.reply,source:reply.source}});
         setReviewRecordId(recordId);
         setState({ pending: false, result: reply, error: "" });
-        onStatusChange?.(reviewKey, false);
+        onStatusChange?.(reviewKey, false, false);
       }
     }).catch(reason => { if (active) {
       setState({ pending: false, result: null, error: reason instanceof Error ? reason.message : "预测研判失败" });
-      onStatusChange?.(reviewKey, false);
+      onStatusChange?.(reviewKey, false, true);
     } });
     return () => { active = false; abort.abort(); };
   }, [result, alertId, attempt, question, targetWindow, handoff, alert?.title, reviewKey, onStatusChange]);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueryScope } from "../types/backend";
+import { record } from "../history/store";
 import { analyzeV2, V2RequestError } from "./api";
 import type { V2Response } from "./contract";
 
@@ -53,15 +54,47 @@ export function useV2Analysis() {
       window: { ...scope },
       requestId: previous.requestId + 1,
     }));
+    const recordId = record({
+      role: "question",
+      kind: "analysis",
+      question: message.trim(),
+      scope: { ...scope },
+      analysisTime: scope.end,
+      mode: "v2",
+      status: "pending",
+      payload: { v2: true },
+    });
     try {
       const response = await analyzeV2(message, scope.start, scope.end, controller.signal);
+      record({
+        id: recordId || undefined,
+        role: "question",
+        kind: "analysis",
+        question: message.trim(),
+        scope: { ...scope },
+        analysisTime: scope.end,
+        mode: "v2",
+        status: "completed",
+        payload: { v2: true, response },
+      });
       if (revision.current !== token) return;
       setState(previous => ({ ...previous, pending: false, result: response }));
     } catch (reason) {
-      if (revision.current !== token) return;
       const error = reason instanceof V2RequestError
         ? reason.message
         : reason instanceof Error ? reason.message : "深度分析请求失败，请稍后重试。";
+      record({
+        id: recordId || undefined,
+        role: "question",
+        kind: "analysis",
+        question: message.trim(),
+        scope: { ...scope },
+        analysisTime: scope.end,
+        mode: "v2",
+        status: controller.signal.aborted ? "cancelled" : "failed",
+        payload: { v2: true, error },
+      });
+      if (revision.current !== token) return;
       setState(previous => ({ ...previous, pending: false, error }));
     } finally {
       if (revision.current === token && controllerRef.current === controller) {

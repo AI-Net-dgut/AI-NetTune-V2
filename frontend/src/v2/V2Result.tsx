@@ -36,7 +36,11 @@ function factTone(assessment: string | undefined): "danger" | "warning" | undefi
   return undefined;
 }
 
-function FactCards({ facts, label }: { facts: MetricFact[]; label: string }) {
+function FactCards({ facts, label, forecast }: {
+  facts: MetricFact[];
+  label: string;
+  forecast: boolean;
+}) {
   return (
     <ul className="ain-key-facts-grid" aria-label={label}>
       {facts.map(fact => (
@@ -56,7 +60,7 @@ function FactCards({ facts, label }: { facts: MetricFact[]; label: string }) {
                 {assessmentLabel(fact.assessment)}
               </span>
             ) : (
-              <span className="ain-key-fact-status">数值已核对</span>
+              <span className="ain-key-fact-status">{forecast ? "预测值" : "数值已核对"}</span>
             )}
           </div>
           {fact.threshold && <p className="ain-v2-fact-threshold">{fact.threshold}</p>}
@@ -67,28 +71,35 @@ function FactCards({ facts, label }: { facts: MetricFact[]; label: string }) {
 }
 
 /** 关键数据卡复用 V1 的结论卡样式；首屏只突出少量数据，其余按需展开。 */
-function KeyFacts({ primary, rest, total }: { primary: MetricFact[]; rest: MetricFact[]; total: number }) {
+function KeyFacts({ primary, rest, total, forecast }: {
+  primary: MetricFact[];
+  rest: MetricFact[];
+  total: number;
+  forecast: boolean;
+}) {
   if (primary.length === 0) return null;
   return (
     <div className="ain-key-facts">
       <div className="ain-key-facts-heading">
         <h4>关键数据</h4>
         <span>
-          {rest.length > 0 ? `重点 ${primary.length} 项 · 共 ${total} 项已核对` : `${primary.length} 项 · 数值已核对`}
+          {forecast
+            ? (rest.length > 0 ? `重点 ${primary.length} 项 · 共 ${total} 项预测数据` : `${primary.length} 项预测数据`)
+            : (rest.length > 0 ? `重点 ${primary.length} 项 · 共 ${total} 项已核对` : `${primary.length} 项 · 数值已核对`)}
         </span>
       </div>
-      <FactCards facts={primary} label="重点关键数据" />
+      <FactCards facts={primary} label="重点关键数据" forecast={forecast} />
       {rest.length > 0 && (
         <details className="ain-v2-more-facts">
           <summary>其余 {rest.length} 项已核对数据</summary>
-          <FactCards facts={rest} label="其余已核对数据" />
+          <FactCards facts={rest} label="其余已核对数据" forecast={forecast} />
         </details>
       )}
     </div>
   );
 }
 
-function HypothesisList({ hypotheses }: { hypotheses: V2Hypothesis[] }) {
+function HypothesisList({ hypotheses, forecast }: { hypotheses: V2Hypothesis[]; forecast: boolean }) {
   const active = activeHypotheses(hypotheses);
   if (active.length === 0) return null;
   return (
@@ -112,18 +123,24 @@ function HypothesisList({ hypotheses }: { hypotheses: V2Hypothesis[] }) {
             </li>
           ))}
         </ul>
-        <p className="ain-v2-note">以上为基于当前窗口证据的判断，不等同于确认根因。</p>
+        <p className="ain-v2-note">
+          {forecast ? "以上为预测口径下的判断，不代表未来实测结果。" : "以上为基于当前窗口证据的判断，不等同于确认根因。"}
+        </p>
       </section>
     </div>
   );
 }
 
-function CauseList({ causes, limitations }: { causes: V2Cause[]; limitations: string[] }) {
+function CauseList({ causes, limitations, forecast }: {
+  causes: V2Cause[];
+  limitations: string[];
+  forecast: boolean;
+}) {
   if (causes.length === 0 && limitations.length === 0) return null;
   return (
     <div className="ain-diagnosis-sections">
       <section className="ain-diagnosis-section is-reason" aria-labelledby="ain-v2-causes-title">
-        <h4 id="ain-v2-causes-title">原因判断与限制</h4>
+        <h4 id="ain-v2-causes-title">{forecast ? "预测口径与限制" : "原因判断与限制"}</h4>
         {causes.length > 0 && (
           <ul className="ain-v2-hypotheses">
             {causes.map((cause, index) => (
@@ -155,7 +172,9 @@ function CauseList({ causes, limitations }: { causes: V2Cause[]; limitations: st
             ))}
           </ul>
         )}
-        <p className="ain-v2-note">以上为基于当前窗口证据的判断，不等同于确认根因。</p>
+        <p className="ain-v2-note">
+          {forecast ? "以上为预测口径与限制说明，不代表未来实测结果。" : "以上为基于当前窗口证据的判断，不等同于确认根因。"}
+        </p>
       </section>
     </div>
   );
@@ -241,9 +260,11 @@ function ExtraSections({ sections }: { sections: { title: string; text: string }
 function FailurePanel({
   result,
   onSwitchToV1,
+  forecast,
 }: {
   result: V2Response;
-  onSwitchToV1: () => void;
+  onSwitchToV1?: () => void;
+  forecast: boolean;
 }) {
   const status = resultStatus(result);
   const statusName = result.data?.status;
@@ -255,13 +276,15 @@ function FailurePanel({
   return (
     <div className="ain-v2-failure" role="alert">
       <div>
-        <strong>{status.label}</strong>
+        <strong>{forecast ? "预测研判未完成" : status.label}</strong>
         <p>{message}</p>
       </div>
-      <div className="ain-v2-failure-actions">
-        <span>本次不会自动切换分析方式。</span>
-        <button type="button" className="ain-button" onClick={onSwitchToV1}>切换到标准分析</button>
-      </div>
+      {onSwitchToV1 && (
+        <div className="ain-v2-failure-actions">
+          <span>{forecast ? "本次不会自动切换到标准预测研判。" : "本次不会自动切换分析方式。"}</span>
+          <button type="button" className="ain-button" onClick={onSwitchToV1}>切换到标准分析</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -269,15 +292,19 @@ function FailurePanel({
 export default function V2Result({
   result,
   onSwitchToV1,
+  variant = "analysis",
 }: {
   result: V2Response;
-  onSwitchToV1: () => void;
+  onSwitchToV1?: () => void;
+  /** 预测研判使用预测口径的标题与来源标注；普通深度分析保持原样。 */
+  variant?: "analysis" | "forecast";
 }) {
   const data = result.data;
+  const forecast = variant === "forecast";
   if (!data) {
     return (
-      <section className="ain-v2-result" aria-label="深度分析未完成">
-        <FailurePanel result={result} onSwitchToV1={onSwitchToV1} />
+      <section className="ain-v2-result" aria-label={forecast ? "预测研判未完成" : "深度分析未完成"}>
+        <FailurePanel result={result} onSwitchToV1={onSwitchToV1} forecast={forecast} />
       </section>
     );
   }
@@ -285,8 +312,8 @@ export default function V2Result({
   const success = result.code === 0 && data.status === "success";
   if (!success) {
     return (
-      <section className="ain-v2-result" aria-label="深度分析未完成">
-        <FailurePanel result={result} onSwitchToV1={onSwitchToV1} />
+      <section className="ain-v2-result" aria-label={forecast ? "预测研判未完成" : "深度分析未完成"}>
+        <FailurePanel result={result} onSwitchToV1={onSwitchToV1} forecast={forecast} />
       </section>
     );
   }
@@ -311,12 +338,22 @@ export default function V2Result({
     : selectKeyFacts(legacyFacts, data.hypotheses, digest.conclusion);
   const answer = digest.conclusion || "本次分析未返回可展示的结论。";
   const hasCheckedNumbers = allFacts.length > 0;
+  const insufficientData = presentation?.verdict?.status === "insufficient_data"
+    || presentation?.data_quality?.data_status === "no_data"
+    || presentation?.data_quality?.data_status === "insufficient_data";
   const checkLabel = data.retry_count > 0
     ? "自动修订后核对"
     : hasCheckedNumbers
       ? "数字已核对"
-      : validation?.metrics?.status === "not_checked" ? "未核对" : "已核对";
-  const sourceLabel = validation?.ok ? `AI 深度研判 · ${checkLabel}` : "AI 深度研判";
+      : validation?.metrics?.status === "not_checked" || insufficientData ? "未核对" : "已核对";
+  const forecastCheckLabel = data.retry_count > 0
+    ? "自动修订后核对"
+    : insufficientData
+      ? "未核对"
+      : "预测依据已核对";
+  const sourceLabel = validation?.ok
+    ? `${forecast ? "AI 预测研判" : "AI 深度研判"} · ${forecast ? forecastCheckLabel : checkLabel}`
+    : forecast ? "AI 预测研判" : "AI 深度研判";
   const extras = hasVerdict ? [] : [
     ...(hasCheckedNumbers ? [] : digest.basis ? [{ title: "判断依据", text: digest.basis }] : []),
     ...(active.length === 0 && digest.hypotheses ? [{ title: "假设说明", text: digest.hypotheses }] : []),
@@ -331,11 +368,11 @@ export default function V2Result({
     && answerText !== (verdict?.label ?? "");
 
   return (
-    <section className="ain-v2-result" aria-label="深度分析结果">
+    <section className="ain-v2-result" aria-label={forecast ? "预测研判结果" : "深度分析结果"}>
       <article className="ain-verdict">
         <div className="ain-verdict-top">
           <div className="ain-verdict-kicker-line">
-            <span className="ain-verdict-kicker">研判结论</span>
+            <span className="ain-verdict-kicker">{forecast ? "预测研判结论" : "研判结论"}</span>
             <span className="ain-verdict-source">{sourceLabel}</span>
           </div>
         </div>
@@ -371,13 +408,13 @@ export default function V2Result({
         ) : (
           <p className="ain-verdict-summary ain-v2-answer">{answer}</p>
         )}
-        <KeyFacts primary={selected.primary} rest={selected.rest} total={allFacts.length} />
+        <KeyFacts primary={selected.primary} rest={selected.rest} total={allFacts.length} forecast={forecast} />
         <DataQualityNotice quality={presentation?.data_quality} />
       </article>
       {useStructuredCauses ? (
-        <CauseList causes={structuredCauses} limitations={structuredLimitations} />
+        <CauseList causes={structuredCauses} limitations={structuredLimitations} forecast={forecast} />
       ) : (
-        <HypothesisList hypotheses={data.hypotheses ?? []} />
+        <HypothesisList hypotheses={data.hypotheses ?? []} forecast={forecast} />
       )}
       <CoverageDetails coverage={presentation?.coverage} />
       <EvidenceSources evidence={data.evidence} />

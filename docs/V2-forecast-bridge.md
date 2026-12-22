@@ -18,3 +18,5 @@
 数据不足返回 code=0 和 presentation.verdict.status=insufficient_data，方案和图表为空。400 表示场景、时段或告警不匹配，409/40903 要求重新预览，503/50302 表示摘要模块未安装，502 表示依赖或数据契约异常。请求结构错误沿用主应用校验。
 
 从根目录运行 python scripts/check_v2_forecast_bridge.py 验证算法与展示层。启动 v2_main:app 后加 --llm 验证本机 8000 端口，需要模型密钥和允许调试。参考样例为校园 2026-01-02 14:12，历史 60 分钟，未来 180 分钟。数据变化时请核实样例预期。
+
+前端接入（2026-12-23）：预测研判仍先走 /api/forecast/preview。预测弹窗进入工作台后，分析模式选择“深度分析”时调用本接口；图表只消费响应内 charts[].series，缺失或没有预测点时不回退历史实测图。记录以 forecast-analysis + mode=v2 保存响应和预测上下文，历史页可回放预测图表。字段与交互细节见 docs/V2-frontend-contract.md “预测研判 V2”一节。

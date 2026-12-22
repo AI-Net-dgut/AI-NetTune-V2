@@ -1,4 +1,5 @@
-// 检查独立 V2 请求层：保留非零业务码 data、240 秒预算、请求字段和增量字段解析。
+// 检查独立 V2 请求层：保留非零业务码 data、240 秒预算、请求字段和增量字段解析；
+// 同时覆盖预测研判 V2 的快照字段、预测图表序列、预测口径渲染与记录回放。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -51,6 +52,27 @@ function failRequire(id) {
 
 const contract = loadTs('src/v2/contract.ts', failRequire);
 const presentation = loadTs('src/v2/presentation.ts', failRequire);
+const forecastCharts = loadTs('src/v2/forecastCharts.ts', id => {
+  if (id === '../services/backend') {
+    return {
+      toEpoch(value) {
+        assert.match(value, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+        const epoch = Date.parse(`${value.replace(' ', 'T')}+08:00`);
+        if (!Number.isFinite(epoch)) throw new Error('时间值无效');
+        return epoch;
+      },
+    };
+  }
+  return failRequire(id);
+});
+const historyModel = loadTs('src/history/historyModel.ts', id => {
+  if (id === '../services/userExperience') return { parseGoal: () => null, parseSubject: () => null };
+  return failRequire(id);
+});
+const historyStore = loadTs('src/history/store.ts', id => {
+  if (id === './historyModel') return historyModel;
+  return failRequire(id);
+});
 const reactRequire = id => {
   if (id === 'react') return React;
   if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') return require(id);
@@ -66,6 +88,47 @@ const componentRequire = id => {
 };
 const V2Result = loadTsx('src/v2/V2Result.tsx', componentRequire).default;
 const V2Plan = loadTsx('src/v2/V2Plan.tsx', componentRequire).default;
+const chartPaletteStub = {
+  dark: false,
+  canvas: '#fff',
+  softCanvas: '#f7fbff',
+  deepCanvas: '#102036',
+  axis: {
+    axisLine: { lineStyle: { color: '#bfd4ed' } },
+    axisTick: { show: false },
+    axisLabel: { color: '#47658e', fontSize: 11 },
+    splitLine: { lineStyle: { color: '#e8f0fa', width: 1 } },
+  },
+  axisName: '#617a96',
+  markLineLabel: '#607995',
+  bandFill: '#d8e7ff',
+  gridLine: '#eef3f9',
+  tooltip: {
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    borderColor: '#dbe7f3',
+    borderWidth: 1,
+    textStyle: { color: '#365478', fontSize: 11, fontFamily: 'sans-serif' },
+  },
+};
+const V2ForecastCharts = loadTsx('src/v2/V2ForecastCharts.tsx', id => {
+  if (id === './forecastCharts') return forecastCharts;
+  if (id === './V2ForecastCharts.css') return {};
+  if (id === '../components/charts/ChartPanel') {
+    return {
+      __esModule: true,
+      default: ({ title, description }) => React.createElement(
+        'figure',
+        { 'data-forecast-chart': '1' },
+        React.createElement('h2', null, title),
+        React.createElement('p', null, description),
+      ),
+    };
+  }
+  if (id === '../theme/chartPalette') {
+    return { useChartPalette: () => chartPaletteStub };
+  }
+  return reactRequire(id);
+}).default;
 
 const successData = {
   status: 'success',
@@ -379,6 +442,289 @@ function makeApi(fetchImpl) {
   timeoutApi.timer()();
   await assert.rejects(timeout, error => /超时/.test(error.message));
 
+  // ===== 预测研判 V2：快照上下文、预测图表序列与历史回放 =====
+  const forecastChartData = {
+    kind: 'forecast_coverage',
+    object_type: 'ap',
+    object_id: 'AP-03',
+    metric: '频谱功率',
+    unit: 'dBm',
+    window: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+    evidence_ids: ['E001'],
+    forecast_window: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+    source: 'spectrum:power',
+    series_id: 'forecast-series-AP-03-power',
+    threshold: { metric: 'power', value: -95, unit: 'dBm', operator: 'lt', label: '弱覆盖阈值' },
+    criterion: { min_ratio: 0.8, min_minutes: 3 },
+    has_interval: false,
+    related_alert_ids: ['ALT-AP-03-weak'],
+    band_count: 50,
+    series: {
+      history: [
+        { time: '2026-01-02 14:10:00', value: -99.1, breach_ratio: 0.2 },
+        { time: '2026-01-02 14:12:00', value: -98.8, breach_ratio: 0.25 },
+      ],
+      predicted: [
+        { time: '2026-01-02 14:13:00', value: -98.2, breach_ratio: 0.3 },
+        { time: '2026-01-02 14:16:00', value: -97.9, breach_ratio: 0.35 },
+      ],
+      forecast_window: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+    },
+  };
+  const forecastResponse = contract.parseV2Response({
+    code: 0,
+    message: '预测研判完成',
+    data: {
+      status: 'success',
+      answer: 'AP-03 在 14:12 至 17:12 预计有弱覆盖风险。风险等级不代表发生概率，预测结果并非未来实测。',
+      tool_calls: 1,
+      retry_count: 0,
+      answer_validation: { ok: true, violations: [] },
+      evidence: [{
+        id: 'E001', tool: 'forecast', status: 'success', cited: true,
+        title: 'AP-03 预测研判',
+        summary: '预测窗口 2026-01-02 14:12:00~2026-01-02 17:12:00：预测窗口内检出 1 条越阈风险。',
+        window: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+        data_status: 'ok',
+      }],
+      presentation: {
+        verdict: {
+          status: 'performance_warning',
+          label: 'AP-03 预计弱覆盖风险',
+          target: 'AP-03',
+          severity: 'high',
+          current_state: 'unknown',
+          summary: '预测窗口内检出 1 条越阈风险，最高为高风险：AP-03 弱覆盖风险。',
+          confidence_note: '预警等级由历史趋势外推和越阈判据得到，不代表风险发生概率；预测结果不是未来实测。',
+        },
+        facts: [{
+          id: 'F001',
+          object_type: 'ap',
+          object_id: 'AP-03',
+          metric: '频谱功率',
+          label: 'AP-03 预测最低频谱功率',
+          value: -99.5,
+          unit: 'dBm',
+          stat: 'min',
+          period: 'forecast_window',
+          window: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+          threshold: { value: -95, operator: 'lt', label: '弱覆盖阈值' },
+          assessment: 'critical',
+          sample_count: 120,
+          evidence_ids: ['E001'],
+          source_tool: 'forecast',
+        }],
+        causes: [],
+        limitations: [
+          '预测结果基于基准时刻前的历史频谱与网络指标外推，不是未来实测。',
+          '频谱未来帧未提供统计置信区间，不能据此给出风险发生概率。',
+        ],
+        recommendations: [],
+        data_quality: {
+          requested_window: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+          effective_window: { start: '2026-01-02 13:12:00', end: '2026-01-02 14:12:00' },
+          data_status: 'ok',
+          range_notice: '',
+          sample_count: 120,
+        },
+        coverage: {
+          checked: [{ key: 'forecast', label: '预测研判' }],
+          not_checked: [],
+        },
+      },
+      plans: [{
+        id: 'forecast-plan-1',
+        name: '调整 AP-03 发射功率',
+        target_ap: 'AP-03',
+        parameters: [{ name: '发射功率', current: 33, suggested: 36, unit: 'dBm' }],
+        effects: [{ metric: 'RSRP', before: -102.1, after: -96.4, unit: 'dBm', delta: 5.7 }],
+        rationale: '改善弱覆盖',
+        prerequisites: ['确认现场遮挡'],
+        risks: ['可能影响相邻区域'],
+        source: 'forecast',
+        evidence_ids: ['E001'],
+      }],
+      plan_absent_reason: '',
+      charts: [forecastChartData],
+    },
+  }, 200);
+  const parsedForecastChart = forecastResponse.data.charts[0];
+  assert.equal(parsedForecastChart.series.history.length, 2);
+  assert.equal(parsedForecastChart.series.predicted.length, 2);
+  assert.equal(parsedForecastChart.forecast_window.end, '2026-01-02 17:12:00');
+  assert.equal(parsedForecastChart.source, 'spectrum:power');
+  assert.equal(parsedForecastChart.threshold.value, -95);
+  assert.equal(parsedForecastChart.criterion.min_ratio, 0.8);
+  assert.equal(parsedForecastChart.has_interval, false);
+  assert.equal(parsedForecastChart.band_count, 50);
+  assert.equal(parsedForecastChart.related_alert_ids[0], 'ALT-AP-03-weak');
+  assert.equal(presentation.presentationFacts(forecastResponse.data.presentation)[0].detail, '预测窗口 · 最小值 · 样本 120');
+
+  const parsedForecastSeries = forecastCharts.forecastSeries(parsedForecastChart);
+  assert.equal(parsedForecastSeries.predicted.length, 2);
+  assert.equal(parsedForecastSeries.forecastWindow.start, '2026-01-02 14:12:00');
+  const forecastOption = forecastCharts.forecastChartOption(parsedForecastChart, parsedForecastSeries, chartPaletteStub);
+  const forecastLine = forecastOption.series.find(item => item.name === '历史实测');
+  const predictedLine = forecastOption.series.find(item => item.name === '未来预测');
+  assert.equal(forecastLine.data.length, 2);
+  assert.equal(predictedLine.data.length, 3);
+  assert.equal(predictedLine.lineStyle.type, 'dashed');
+  assert.equal(forecastLine.markLine.data.length, 2);
+  const forecastEpoch = value => Date.parse(`${value.replace(' ', 'T')}+08:00`);
+  assert.equal(forecastOption.xAxis.min, forecastEpoch('2026-01-02 14:10:00'));
+  assert.equal(forecastOption.xAxis.max, forecastEpoch('2026-01-02 17:12:00'));
+  assert.equal(forecastCharts.forecastSeries({ ...parsedForecastChart, series: { history: forecastChartData.series.history, predicted: [] } }), null);
+
+  const intervalChart = {
+    ...parsedForecastChart,
+    kind: 'forecast_trend',
+    metric: 'SINR',
+    unit: 'dB',
+    source: 'impact',
+    threshold: null,
+    series: {
+      history: [{ time: '2026-01-02 14:12:00', value: 2.1 }],
+      predicted: [{ time: '2026-01-02 14:16:00', value: 1.5, lower: 0.9, upper: 2.2 }],
+    },
+  };
+  const intervalOption = forecastCharts.forecastChartOption(
+    intervalChart,
+    forecastCharts.forecastSeries(intervalChart),
+    chartPaletteStub,
+  );
+  assert.ok(intervalOption.series.some(item => item.name === '预测区间'));
+  assert.ok(intervalOption.series.some(item => item.name === '未来预测'));
+
+  const forecastChartMarkup = renderToStaticMarkup(React.createElement(V2ForecastCharts, {
+    charts: forecastResponse.data.charts,
+  }));
+  assert.match(forecastChartMarkup, /AP-03 · 频谱功率/);
+  assert.match(forecastChartMarkup, /实线为历史实测，虚线为未来预测/);
+  assert.match(forecastChartMarkup, /弱覆盖阈值 -95 dBm/);
+  assert.match(forecastChartMarkup, /关联 1 项预测风险/);
+  assert.equal((forecastChartMarkup.match(/data-forecast-chart/g) || []).length, 1);
+  const chartWithoutSeriesMarkup = renderToStaticMarkup(React.createElement(V2ForecastCharts, {
+    charts: [{ ...forecastChartData, series: undefined }],
+  }));
+  assert.match(chartWithoutSeriesMarkup, /缺少可绘制的预测序列，未用历史实测图替代/);
+  assert.equal(renderToStaticMarkup(React.createElement(V2ForecastCharts, { charts: [] })), '');
+
+  const forecastResultMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: forecastResponse,
+    variant: 'forecast',
+    onSwitchToV1: () => {},
+  }));
+  assert.match(forecastResultMarkup, /预测研判结论/);
+  assert.match(forecastResultMarkup, /AI 预测研判 · 预测依据已核对/);
+  assert.match(forecastResultMarkup, /预测最低频谱功率/);
+  assert.match(forecastResultMarkup, /预测窗口 · 最小值 · 样本 120/);
+  assert.match(forecastResultMarkup, /预测口径与限制/);
+  assert.match(forecastResultMarkup, /以上为预测口径与限制说明，不代表未来实测结果。/);
+  assert.doesNotMatch(forecastResultMarkup, /基于当前窗口证据的判断/);
+  assert.doesNotMatch(forecastResultMarkup, /E001/);
+
+  const forecastPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: forecastResponse,
+      question: '预测窗口内有哪些风险和方案？',
+      window: null,
+      requestId: 11,
+    },
+    variant: 'forecast',
+    onSwitchToV1: () => {},
+  }));
+  assert.match(forecastPlanMarkup, /候选方案/);
+  assert.match(forecastPlanMarkup, /调整 AP-03 发射功率/);
+  assert.match(forecastPlanMarkup, /效果按历史基线仿真估算，不是未来实测/);
+  assert.match(forecastPlanMarkup, /预测口径与限制/);
+
+  let forecastCaptured = null;
+  const forecastApi = makeApi(async (url, init) => {
+    forecastCaptured = { url, init };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ code: 0, message: '预测研判完成', data: forecastResponse.data }),
+    };
+  });
+  const forecastOk = await forecastApi.api.analyzeV2Forecast({
+    message: '预测窗口内有哪些风险和方案？',
+    scenario: '校园',
+    forecastId: 'forecast-1',
+    alertId: 'ALT-AP-03-weak',
+    targetWindow: { start: '2026-01-02 15:00:00', end: '2026-01-02 16:00:00' },
+  });
+  assert.equal(forecastCaptured.url, 'http://example.test/api/v2/agent/forecast/chat');
+  assert.deepEqual(JSON.parse(forecastCaptured.init.body), {
+    message: '预测窗口内有哪些风险和方案？',
+    scenario: '校园',
+    forecast_id: 'forecast-1',
+    include_debug: false,
+    alert_id: 'ALT-AP-03-weak',
+    target_window: { start: '2026-01-02 15:00:00', end: '2026-01-02 16:00:00' },
+  });
+  assert.equal(forecastOk.code, 0);
+  assert.equal(forecastOk.data.presentation.verdict.label, 'AP-03 预计弱覆盖风险');
+  assert.equal(forecastApi.delay(), 240000);
+  await assert.rejects(
+    forecastApi.api.analyzeV2Forecast({ message: '缺快照', forecastId: ' \t ' }),
+    error => /快照编号/.test(error.message),
+  );
+
+  const staleForecastApi = makeApi(async () => ({
+    ok: false,
+    status: 409,
+    json: async () => ({
+      code: 40903,
+      message: '预测快照不存在或已失效，请重新预览',
+      data: { status: 'error', answer: null },
+    }),
+  }));
+  const staleForecast = await staleForecastApi.api.analyzeV2Forecast({
+    message: '继续研判',
+    forecastId: 'gone',
+  });
+  assert.equal(staleForecast.httpStatus, 409);
+  assert.equal(staleForecast.code, 40903);
+  assert.match(staleForecast.message, /重新预览/);
+
+  const forecastRecord = {
+    id: 'v2-forecast-history-1',
+    kind: 'forecast-analysis',
+    mode: 'v2',
+    question: '预测窗口内有哪些风险和方案？',
+    createdAt: '2026-12-23T00:00:00.000Z',
+    analysisTime: '2026-01-02 14:12:00',
+    scope: { scenario: '校园', start: '2026-01-02 13:12:00', end: '2026-01-02 14:12:00' },
+    status: 'completed',
+    payload: {
+      v2: true,
+      response: forecastResponse,
+      forecast: {
+        forecastId: 'forecast-1',
+        baseTime: '2026-01-02 14:12:00',
+        forecast: { start: '2026-01-02 14:12:00', end: '2026-01-02 17:12:00' },
+        targetWindow: null,
+        alertId: 'ALT-AP-03-weak',
+      },
+    },
+  };
+  assert.equal(historyModel.isV2Record(forecastRecord), true);
+  assert.equal(historyModel.isV2ForecastRecord(forecastRecord), true);
+  assert.equal(historyModel.isV2ForecastRecord({ kind: 'forecast-analysis', mode: undefined, payload: {} }), false);
+  const compactForecast = historyStore.compactPayload('forecast-analysis', forecastRecord.payload);
+  assert.equal(compactForecast.v2, true);
+  assert.equal(compactForecast.response.data.presentation.verdict.label, 'AP-03 预计弱覆盖风险');
+  assert.equal(compactForecast.response.data.charts[0].series.predicted.length, 2);
+  assert.equal(compactForecast.forecast.forecastId, 'forecast-1');
+  assert.equal(historyModel.v2RecordResponse(forecastRecord).data.charts[0].kind, 'forecast_coverage');
+  const forecastSearch = historyModel.searchable({ record: forecastRecord, members: [] });
+  assert.match(forecastSearch, /ap-03 预计弱覆盖风险/);
+  assert.match(forecastSearch, /频谱功率/);
+  assert.match(forecastSearch, /调整 ap-03 发射功率/);
+
   const presentationResponse = contract.parseV2Response({
     code: 0,
     message: '分析完成',
@@ -635,11 +981,8 @@ function makeApi(fetchImpl) {
         coverage: { checked: [{ key: 'query_kpi', label: '网络指标查询' }], not_checked: [] },
       },
       plans: [], plan_absent_reason: '数据不足，未生成方案。', charts: [],
-      answer_validation: {
-        ok: true, violations: [], cited_evidence: [], valid_evidence: [],
-        metrics: { status: 'not_checked', checked: 0, checks: [], violations: [] },
-        window: { status: 'not_checked', violations: [] },
-      },
+      // include_debug 默认响应只保留 ok；数据不足的“未核对”不能再依赖 metrics.status。
+      answer_validation: { ok: true, violations: [] },
       evidence: [{ id: 'E001', tool: 'query_kpi', status: 'success', cited: false }],
       versions: null, steps: [], hypotheses: [],
       hypothesis_summary: { total: 0, by_status: {}, external_suggestions: 0 },
@@ -678,6 +1021,40 @@ function makeApi(fetchImpl) {
     onSwitchToV1: () => {},
   }));
   assert.match(insufficientPlanMarkup, /数据不足，未生成方案。/);
+
+  // include_debug 默认响应：不再包含 metrics.checks、hypotheses、steps、versions 等调试字段。
+  const leanSuccess = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      status: 'success',
+      answer: presentationResponse.data.answer,
+      retry_count: 1,
+      answer_validation: { ok: true, violations: [] },
+      evidence: [{
+        id: 'E001', tool: 'fault_diagnosis', status: 'success', cited: true,
+        title: 'AP-01 当前窗口故障研判',
+        summary: 'RSRP 均值 -102.1 dBm，弱覆盖采样占比 63%。',
+      }],
+      presentation: presentationResponse.data.presentation,
+      plans: [],
+      plan_absent_reason: '',
+      charts: [],
+    },
+  }, 200);
+  assert.equal(leanSuccess.data.answer_validation.metrics, undefined);
+  assert.equal(leanSuccess.data.hypotheses, undefined);
+  assert.equal(leanSuccess.data.steps, undefined);
+  const leanMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: leanSuccess,
+    onSwitchToV1: () => {},
+  }));
+  assert.match(leanMarkup, /AP-01 弱覆盖异常/);
+  assert.match(leanMarkup, /自动修订后核对/);
+  assert.match(leanMarkup, /RSRP 均值低于阈值，且弱覆盖采样占比达到 63%/);
+  assert.match(leanMarkup, /查看证据来源（1）/);
+  assert.match(leanMarkup, /AP-01 当前窗口故障研判/);
+  assert.doesNotMatch(leanMarkup, /E001/);
 
   const fieldResponse = contract.parseV2Response({
     code: 0,
@@ -790,7 +1167,54 @@ function makeApi(fetchImpl) {
   assert.match(multiPlanMarkup, /aria-pressed="true"/);
   assert.doesNotMatch(multiPlanMarkup, /发射功率：33 dBm → 36 dBm/);
 
-  console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析、presentation 解析与渲染回退、数据不足与可读证据/方案字段');
+  const historyResponse = {
+    ...presentationResponse,
+    data: {
+      ...fieldResponse.data,
+      presentation: presentationResponse.data.presentation,
+    },
+  };
+  const v2Record = {
+    id: 'v2-history-1', kind: 'analysis', mode: 'v2', question: '分析 AP-01 弱覆盖',
+    createdAt: '2026-12-21T22:00:00.000Z', analysisTime: '2026-01-03 10:00:00',
+    scope: { scenario: '校园', start: '2026-01-03 09:00:00', end: '2026-01-03 10:00:00' },
+    status: 'completed',
+    payload: { v2: true, response: historyResponse },
+  };
+  assert.equal(historyModel.isV2Record(v2Record), true);
+  assert.equal(historyModel.isV2Record({ kind: 'analysis', mode: 'analysis', payload: {} }), false);
+  const storedHistory = historyStore.compactPayload('analysis', { v2: true, response: historyResponse });
+  assert.equal(storedHistory.v2, true);
+  assert.equal(storedHistory.response.data.presentation.verdict.label, 'AP-01 弱覆盖异常');
+  const pendingHistory = historyStore.compactPayload('analysis', { v2: true });
+  assert.equal(pendingHistory.v2, true);
+  assert.equal(pendingHistory.response, undefined);
+  const failedHistory = historyStore.compactPayload('analysis', { v2: true, error: '深度分析超时' });
+  assert.equal(failedHistory.error, '深度分析超时');
+  assert.equal(historyModel.v2RecordResponse(v2Record).data.presentation.verdict.label, 'AP-01 弱覆盖异常');
+  assert.equal(historyModel.v2RecordResponse({ ...v2Record, payload: { v2: true } }), null);
+  const historySearch = historyModel.searchable({ record: v2Record, members: [] });
+  assert.match(historySearch, /ap-01 弱覆盖/);
+  assert.match(historySearch, /rsrp 均值/);
+  assert.match(historySearch, /调整 ap-01 倾角/);
+
+  const historyFailureMarkup = renderToStaticMarkup(React.createElement(V2Result, { result: rejected }));
+  assert.match(historyFailureMarkup, /已隐藏回答/);
+  assert.doesNotMatch(historyFailureMarkup, /切换到标准分析/);
+  const historyPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: fieldResponse,
+      question: '分析 AP-01',
+      window: null,
+      requestId: 10,
+    },
+  }));
+  assert.match(historyPlanMarkup, /候选方案/);
+  assert.doesNotMatch(historyPlanMarkup, /ain-v2-plan-action/);
+
+  console.log('PASS 深度分析请求字段、非零业务码 data、240 秒超时、关键数据与原因字段解析、presentation 解析与渲染回退、数据不足与可读证据/方案字段、预测研判 V2（快照字段/预测图表/不回退/记录搜索）');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

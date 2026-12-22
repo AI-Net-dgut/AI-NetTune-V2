@@ -220,6 +220,10 @@ export function compactPayload(kind: RecordKind, value: unknown): unknown {
     };
     const p = object(value);
     if (kind === 'analysis') {
+        if (p.v2 === true) {
+            // V2 深度分析记录：保留完整响应，历史页复用 V2Result/V2Plan 回放。
+            return { v2: true, error: p.error, response: p.response };
+        }
         const r = object(p.response);
         return { error: p.error, reply: p.reply, response: p.response ? {
             scope: r.scope, subject: r.subject, userAssessment: r.userAssessment, userTrend: r.userTrend,
@@ -229,6 +233,10 @@ export function compactPayload(kind: RecordKind, value: unknown): unknown {
         } : undefined };
     }
     if (kind === 'forecast-analysis') {
+        if (p.v2 === true) {
+            // V2 预测研判保留完整响应与预测上下文，历史页复用 V2Result/V2Plan 和预测图表回放。
+            return { v2: true, error: p.error, response: p.response, forecast: p.forecast };
+        }
         const handoff = object(p.handoff);
         const result = object(handoff.result);
         // 预测研判必须留住"结论是怎么来的"（独立审计 P2）：此前只留 reply/error/handoff，
@@ -293,7 +301,9 @@ function saveRecord(input: RecordInput): string {
     if (!input.id && !input.parentId && (input.kind === 'forecast' || input.kind === 'spatial'
       || input.kind === 'forecast-analysis' || input.kind === 'backtest')) {
       const duplicate = [...memory.values()].find(r => r.kind === input.kind && r.parentId === input.parentId
-        && r.question === input.question && (r.analysisTime ?? '') === ((input as { analysisTime?: string }).analysisTime ?? ''));
+        && r.question === input.question && (r.analysisTime ?? '') === ((input as { analysisTime?: string }).analysisTime ?? '')
+        // V2 预测研判与 V1 预测研判同属一个问题级类型；重试可合并，但切换分析模式后不能互相覆盖。
+        && (input.kind !== 'forecast-analysis' || r.mode === input.mode));
       if (duplicate) {
         const merged = structuredClone({ ...duplicate, ...input, id: duplicate.id, createdAt: duplicate.createdAt,
           payload: compactPayload(input.kind, input.payload) });

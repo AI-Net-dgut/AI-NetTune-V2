@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { listRecords, deleteRecords, downloadRecords, retryRecords, historyProblem, kindLabels, MAX_HISTORY_QUESTIONS } from './store';
 import type { HistoryRecord } from './store';
-import { object, text, questionEntries, recordContent, searchable } from './historyModel';
+import { object, text, questionEntries, recordContent, searchable, isV2Record, isV2ForecastRecord, v2RecordResponse } from './historyModel';
 import type { QuestionEntry, EffectView, EvaluationView, PlanView } from './historyModel';
 import HistoryErrorBoundary from './HistoryErrorBoundary';
 import DiagnosisAnswer from '../chat/DiagnosisAnswer';
@@ -13,6 +13,9 @@ import { PlanOriginNote, PlanSection } from '../components/management/PlanDetail
 import { deltaUnit, judgeMetric } from '../components/management/planDetailModel';
 import { goalLabels } from '../services/userExperience';
 import { displayMetric } from '../services/metrics';
+import V2Result from '../v2/V2Result';
+import V2Plan from '../v2/V2Plan';
+import V2ForecastCharts from '../v2/V2ForecastCharts';
 import './HistoryPage.css';
 
 function savedTime(value: unknown) {
@@ -37,6 +40,11 @@ function scopeText(scope: QueryScope) {
 }
 function sameScope(a: QueryScope, b: QueryScope) {
   return a.scenario === b.scenario && a.start === b.start && a.end === b.end;
+}
+function scopeSummaryText(record: HistoryRecord) {
+  const scope = object(record.scope);
+  return [text(scope.scenario), text(scope.start) && text(scope.end) ? `${text(scope.start)} — ${text(scope.end)}（北京时间）` : text(scope.start) || '时间未记录']
+    .filter(Boolean).join(' · ');
 }
 function metricText(value: number | null, fallback: string) {
   return value === null ? fallback : displayMetric(value);
@@ -197,7 +205,7 @@ function HistoryBasis({ effect, plan, recordScope }: { effect: EffectView | null
   </>;
 }
 
-export function RecordDetails({ entry }: { entry: QuestionEntry }) {
+function V1RecordDetails({ entry }: { entry: QuestionEntry }) {
   const { record } = entry, content = recordContent(entry), scope = object(record.scope), planBlock = content.plans.length > 0 || Boolean(content.suggestion);
   const recordScope = text(scope.scenario) && text(scope.start) && text(scope.end)
     ? { scenario: text(scope.scenario), start: text(scope.start), end: text(scope.end) } : null;
@@ -329,6 +337,91 @@ export function RecordDetails({ entry }: { entry: QuestionEntry }) {
         </>}
     </section>}
   </>;
+}
+
+function V2RecordDetails({ entry }: { entry: QuestionEntry }) {
+  const { record } = entry;
+  const payload = object(record.payload);
+  const response = v2RecordResponse(record);
+  const data = response?.data ?? null;
+  const forecast = isV2ForecastRecord(record);
+  const forecastMeta = object(payload.forecast);
+  const forecastWindow = object(forecastMeta.forecast);
+  const targetWindow = object(forecastMeta.targetWindow);
+  const scope = object(record.scope);
+  const scopeValue = text(scope.scenario) && text(scope.start) && text(scope.end)
+    ? { scenario: text(scope.scenario), start: text(scope.start), end: text(scope.end) }
+    : null;
+  const error = text(payload.error);
+  const statusLabel = record.status === 'pending' ? '分析中' : record.status === 'failed' ? '未完成'
+    : record.status === 'cancelled' ? '已中断' : '';
+  const successful = Boolean(response && response.code === 0 && data?.status === 'success');
+  const insufficient = data?.presentation?.verdict?.status === 'insufficient_data';
+  const planCount = Array.isArray(data?.plans) ? data.plans.length : 0;
+  return <>
+    <header className="history-question-heading">
+      <div className="history-question-tags">
+        <span className="history-kind">{kindLabels[record.kind] ?? '分析记录'}</span>
+        <span className="history-kind">深度分析</span>
+        {statusLabel && <span className="history-status-chip">{statusLabel}</span>}
+      </div>
+      <h2>{text(record.question) || '未记录问题'}</h2>
+      <dl className="history-record-meta">
+        <div><dt>提问时间</dt><dd>{savedTime(record.createdAt)}</dd></div>
+        <div><dt>分析范围</dt><dd>{scopeSummaryText(record)}</dd></div>
+        {forecast && text(forecastMeta.baseTime) && <div><dt>预测基准</dt><dd>{text(forecastMeta.baseTime)}</dd></div>}
+        {forecast && text(forecastWindow.start) && text(forecastWindow.end) && (
+          <div><dt>预测时段</dt><dd>{text(forecastWindow.start)} — {text(forecastWindow.end)}（北京时间）</dd></div>
+        )}
+        {forecast && text(targetWindow.start) && text(targetWindow.end) && (
+          <div><dt>关注时段</dt><dd>{text(targetWindow.start)} — {text(targetWindow.end)}（北京时间）</dd></div>
+        )}
+      </dl>
+    </header>
+    <section className="history-block" aria-labelledby="history-v2-analysis-title">
+      <header className="history-block-head"><h3 id="history-v2-analysis-title">问题研判</h3></header>
+      <div className="history-diagnosis ain-ai-v3">
+        {error && <p className="history-error" role="alert">{record.status === 'cancelled'
+          ? `${forecast ? '本次预测研判' : '本次分析'}已中断：`
+          : `${forecast ? '本次预测研判' : '本次分析'}未成功：`}{error}</p>}
+        {response
+          ? <HistoryErrorBoundary fallback={<p className="history-muted">这条{forecast ? '预测研判' : '深度分析'}记录无法显示。</p>}>
+            <V2Result result={response} variant={forecast ? 'forecast' : 'analysis'} />
+          </HistoryErrorBoundary>
+          : !error && <p className="history-muted">{record.status === 'pending' ? '本条尚未保存分析结果；页面关闭或请求中断时也可能停留在此状态。'
+            : payload.v2 ? `这条${forecast ? '预测研判' : '深度分析'}记录缺少可读结果，请重新分析。` : '尚未保存分析内容。'}</p>}
+      </div>
+      {response && data && <V2ForecastCharts charts={data.charts ?? []} />}
+      {forecast && response && successful && !insufficient && !(data?.charts?.length) && (
+        <p className="ain-v2-note" role="note">本次预测研判未返回预测图表；未用历史实测图替代。</p>
+      )}
+    </section>
+    {successful && data && (
+      <section className="history-block" aria-labelledby="history-v2-plan-title">
+        <header className="history-block-head">
+          <h3 id="history-v2-plan-title">方案效果</h3>
+          {planCount > 0 && <span>{planCount} 个方案</span>}
+        </header>
+        <div className="history-diagnosis ain-ai-v3">
+          <V2Plan
+            view={{
+              pending: false,
+              error: '',
+              result: response,
+              question: text(record.question),
+              window: scopeValue,
+              requestId: 0,
+            }}
+            variant={forecast ? 'forecast' : 'analysis'}
+          />
+        </div>
+      </section>
+    )}
+  </>;
+}
+
+export function RecordDetails({ entry }: { entry: QuestionEntry }) {
+  return isV2Record(entry.record) ? <V2RecordDetails entry={entry} /> : <V1RecordDetails entry={entry} />;
 }
 
 const historyExampleTitle = 'AP-02 弱覆盖复盘';
