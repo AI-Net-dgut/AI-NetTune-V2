@@ -37,7 +37,7 @@
 | `verdict.status/label/severity/current_state/summary/confidence_note` | 结论卡：标题与状态徽标、严重程度、当前状态、结论摘要与可信度说明 |
 | `facts[]` | 关键数据卡：`object_id`、`label/metric`、`value+unit`、`threshold`、`assessment`、`stat/period/sample_count`；首屏最多 6 项，其余折叠在“其余已核对数据”中 |
 | `causes[]` | 原因判断与限制：`statement`、`status`、`rationale`、每条原因的 `limitations` |
-| `limitations[]` | 原因与限制下方的分析限制列表 |
+| `limitations[]` | 原因与限制下方的分析限制列表；仅在问题研判页展示，方案效果页不重复同一列表 |
 | `data_quality` | 结论卡下方提示（`data_status` 非 ok 或 `range_notice` 非空时） |
 | `coverage` | 折叠的“本次核查范围”（已核查/未核查） |
 | `recommendations[]` | “方案效果”页：结构化文字建议 |
@@ -81,13 +81,13 @@
 - 入口与模式：预测弹窗和“交给AI详细研判”沿用原流程，先由 `POST /api/forecast/preview` 取得 `data.id`。进入预测研判后仍显示“标准分析 / 深度分析”切换：标准分析继续调用原 `/api/forecast/analyze`，深度分析才调用 `POST /api/v2/agent/forecast/chat`。示例预测、缺少预测快照编号或预测状态为 `unavailable` 时禁用深度分析并显示原因；用户不主动切换时不会自动换用另一条预测研判链路。
 - 直接输入：在深度分析模式下输入“预测未来120分钟……”等未来问题时，工作台固定当前时刻并打开预测预览，预览完成后按当前模式进入预测研判；历史回顾期间仍禁用未来预测。V2 模式下这类预览不额外写“预测预览”问题记录，handoff 后由预测研判记录作为问题级记录保存；当前窗口暂无采样时，未来问题仍可进入预测预览。
 - 请求：`message`、`scenario`（校园，取当前场景）、`forecast_id`（预览返回的 `data.id`）、可选 `alert_id`、可选 `target_window`（`start`/`end`），并显式传 `include_debug: false`。不传 `base_time`、`horizon_minutes`、`session_id`、`current_time` 或 `window_start/window_end`；追问沿用同一个 `forecast_id` 与所选风险、关注时段。
-- 展示：沿用 `data.presentation`、`data.plans`、`data.plan_absent_reason`，复用 V2 结论卡、证据来源和候选方案组件；预测口径下结论卡标注“预测研判结论”“AI 预测研判”，来源核对显示“预测依据已核对”（数据不足时显示“未核对”）。方案只读展示，参数编辑与仿真交互使用标准分析；方案效果注明按历史基线仿真估算，不是未来实测。
+- 展示：沿用 `data.presentation`、`data.plans`、`data.plan_absent_reason`，复用 V2 结论卡、证据来源和候选方案组件；预测口径下结论卡标注“预测研判结论”“AI 预测研判”，来源核对显示“预测依据已核对”（数据不足时显示“未核对”）。方案只读展示，参数编辑与仿真交互使用标准分析；方案效果注明按历史基线仿真估算，不是未来实测。预测口径/分析限制只在问题研判页展示，方案效果页不重复同一列表，仅保留方案说明与仿真口径提示。
 - 预测图表：只读取本响应 `data.charts[]` 中 `forecast_coverage` / `forecast_trend` 的 `series`。`series.history` 画实线“历史实测”，`series.predicted` 画虚线“未来预测”；`breach_ratio` 在提示中显示越阈频段比例，`lower/upper` 存在时画经验区间，`threshold` 画阈值线。预测图表不复用 `DiagnosisCharts`，也不读取工作台当前窗口数据。`charts` 缺失、为空数组、只有历史点或缺少可用预测点时，宁可不画并提示未返回预测序列，绝不回退历史实测图表。
 - 失败：`409`/`40903` 表示预测快照失效，保留后端提示并提供“重新预览预测”；`400`/`502`/`503`、`50302` 等沿用后端可读消息。失败时展示本次失败原因，不自动切换分析方式；用户可重试或手动切到标准分析。
 - 数据不足：`code=0` 且 `presentation.verdict.status=insufficient_data` 时展示“预测数据不足”，来源标注“未核对”，不渲染预测图表，方案页显示 `plan_absent_reason`。
 - 记录：预测研判 V2 以 `kind=forecast-analysis`、`mode=v2` 写入“分析记录”，`payload` 保留 `v2`、完整响应、错误信息及预测上下文（`forecast_id`、基准、历史/预测窗口、关注时段、所选风险）。历史页使用预测口径回放结论、可读证据、候选方案与预测图表；预测图表序列来自保存的响应，因此可回放。旧 V1 预测研判记录仍按原样显示。
 
-检查：`node frontend/scripts/check-v2-assistant.cjs` 覆盖预测接口请求字段、预测图表序列解析与不回退、预测口径渲染、快照失效响应、记录保存/搜索，以及 V2 示例中的未来问题识别。
+检查：`node frontend/scripts/check-v2-assistant.cjs` 覆盖预测接口请求字段、预测图表序列解析与不回退、预测口径渲染、方案页不重复展示分析限制、快照失效响应、记录保存/搜索，以及 V2 示例中的未来问题识别。
 
 ## data 新字段示例（节选）
 
