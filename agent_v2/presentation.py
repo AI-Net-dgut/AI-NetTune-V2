@@ -21,6 +21,7 @@ from typing import Any, Iterable
 
 # 工具主结论优先级：故障研判 > 假设检验 > 方案/影响 > 窗口对比 > KPI/热力/频谱/拓扑 > 历史案例
 _TOOL_PRIORITY = (
+    "forecast",
     "fault_diagnosis",
     "run_registered_test",
     "simulate_plan_candidates",
@@ -34,6 +35,7 @@ _TOOL_PRIORITY = (
 )
 
 _TOOL_LABELS = {
+    "forecast": "预测研判",
     "fault_diagnosis": "故障研判",
     "query_kpi": "网络指标查询",
     "run_registered_test": "原因假设检验",
@@ -150,6 +152,26 @@ def _window_from_data(data: dict[str, Any]) -> dict[str, str] | None:
 
 def _requested_window_from_data(data: dict[str, Any]) -> dict[str, str] | None:
     return _window_from_data(data) or _window_from_query_ref(data.get("query_ref"))
+
+
+def _forecast_window_from_data(data: dict[str, Any]) -> dict[str, str] | None:
+    win = data.get("forecast_window") or data.get("forecast")
+    if not isinstance(win, dict):
+        return None
+    start, end = win.get("start"), win.get("end")
+    if start and end:
+        return {"start": str(start), "end": str(end)}
+    return None
+
+
+def _forecast_history_window(data: dict[str, Any]) -> dict[str, str] | None:
+    win = data.get("history_window") or data.get("history")
+    if not isinstance(win, dict):
+        return None
+    start, end = win.get("start"), win.get("end")
+    if start and end:
+        return {"start": str(start), "end": str(end)}
+    return None
 
 
 def _window_from_query_ref(ref: Any) -> dict[str, str] | None:
@@ -300,7 +322,7 @@ def _make_fact(
         "value": value_text,
         "unit": unit if unit is not None else meta["unit"],
         "stat": stat,
-        "period": period if period in {"current_window", "baseline_window"} else "current_window",
+        "period": period if period in {"current_window", "baseline_window", "forecast_window"} else "current_window",
         "window": window,
         "threshold": threshold,
         "assessment": assessment,
@@ -391,6 +413,15 @@ def _primary_ap(row: dict[str, Any]) -> str:
     ref = data.get("query_ref") if isinstance(data.get("query_ref"), dict) else {}
     if ref.get("ap_id"):
         return str(ref["ap_id"])
+    if tool == "forecast":
+        risk = data.get("risk") if isinstance(data.get("risk"), dict) else {}
+        alerts = risk.get("alerts") if isinstance(risk.get("alerts"), list) else data.get("alerts")
+        targets = sorted({str(a.get("target") or a.get("ap") or "")
+                          for a in (alerts or []) if isinstance(a, dict) and (a.get("target") or a.get("ap"))})
+        if len(targets) == 1:
+            return targets[0]
+        if targets:
+            return ""
     if tool == "fault_diagnosis":
         detail = data.get("detail") if isinstance(data.get("detail"), dict) else {}
         if detail.get("ap_filter"):
@@ -746,6 +777,139 @@ def _info_verdict(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_FORECAST_WEAK_POWER_DBM = -95.0
+_FORECAST_CONGESTION_OCC_PCT = 80.0
+
+
+def _forecast_alert_kind(alert: dict[str, Any]) -> str:
+    kind = str(alert.get("type") or "")
+    if kind == "congestion":
+        return "occupancy"
+    if kind == "weak_coverage":
+        return "power"
+    sid = str(alert.get("spectrumId") or alert.get("spectrum_id") or "")
+    aid = str(alert.get("id") or "")
+    if sid.endswith("-occupancy") or "occupancy" in sid or "-cong" in aid:
+        return "occupancy"
+    if sid.endswith("-power") or "weak" in aid:
+        return "power"
+    return "unknown"
+
+
+def _forecast_alert_view(alert: dict[str, Any], criteria: dict[str, Any] | None = None) -> dict[str, Any]:
+    criteria = criteria if isinstance(criteria, dict) else {}
+    kind = _forecast_alert_kind(alert)
+    threshold = alert.get("threshold") if isinstance(alert.get("threshold"), dict) else None
+    if not threshold:
+        if kind == "power":
+            threshold = {"value": criteria.get("weak_power_dbm", _FORECAST_WEAK_POWER_DBM),
+                         "unit": "dBm", "operator": "lt", "label": "弱覆盖阈值"}
+        elif kind == "occupancy":
+            threshold = {"value": criteria.get("congestion_occupancy_pct",
+                                              _FORECAST_CONGESTION_OCC_PCT),
+                         "unit": "%", "operator": "gt", "label": "拥塞阈值"}
+    type_label = str(alert.get("type_label") or {
+        "power": "弱覆盖风险", "occupancy": "拥塞风险",
+    }.get(kind, "越阈风险"))
+    return {
+        "id": str(alert.get("id") or ""),
+        "target": str(alert.get("target") or alert.get("ap") or ""),
+        "kind": kind,
+        "type_label": type_label,
+        "title": str(alert.get("title") or ""),
+        "summary": str(alert.get("summary") or ""),
+        "severity": str(alert.get("severity") or "unknown"),
+        "start": alert.get("start"),
+        "end": alert.get("end"),
+        "risk_state": str(alert.get("riskState") or alert.get("risk_state") or "predicted"),
+        "spectrum_id": alert.get("spectrumId") or alert.get("spectrum_id"),
+        "band_ids": list(alert.get("bandIds") or alert.get("band_ids") or []),
+        "threshold": threshold,
+    }
+
+
+def _forecast_risk_view(data: dict[str, Any]) -> dict[str, Any]:
+    risk = data.get("risk") if isinstance(data.get("risk"), dict) else {}
+    criteria = risk.get("criteria") if isinstance(risk.get("criteria"), dict) else {}
+    raw_alerts = risk.get("alerts") if isinstance(risk.get("alerts"), list) else data.get("alerts")
+    alerts = [_forecast_alert_view(a, criteria) for a in (raw_alerts or []) if isinstance(a, dict)]
+    level = str(risk.get("level") or "").lower()
+    if level not in {"high", "medium", "low", "none", "unknown"}:
+        rank = {"low": 1, "medium": 2, "high": 3}
+        best, best_score = "unknown", -1
+        for alert in alerts:
+            sev = alert.get("severity")
+            score = rank.get(sev, 0)
+            if score > best_score:
+                best, best_score = str(sev if sev else "unknown"), score
+        level = best if alerts else "none"
+    summary = str(risk.get("summary") or "").strip()
+    if not summary:
+        if alerts:
+            names = "、".join(f"{a['target'] or '对象未明确'} {a['type_label']}" for a in alerts[:3])
+            if len(alerts) > 3:
+                names += f" 等 {len(alerts)} 项"
+            summary = f"预测窗口内检出 {len(alerts)} 条越阈风险：{names}。"
+        else:
+            summary = "预测窗口内未命中越阈风险；按当前趋势外推，不代表未来一定正常。"
+    return {"level": level, "alerts": alerts, "summary": summary, "criteria": criteria}
+
+
+def _forecast_verdict(row: dict[str, Any]) -> dict[str, Any]:
+    data = _row_data(row)
+    dq = data.get("data_quality") if isinstance(data.get("data_quality"), dict) else {}
+    statuses = {str(data.get("status") or "").lower(),
+                str(data.get("data_status") or "").lower(),
+                str(dq.get("data_status") or "").lower()}
+    if statuses & {"insufficient_data", "no_data", "unavailable"}:
+        base = _insufficient_verdict(row)
+        base["label"] = "预测数据不足"
+        base["summary"] = str(data.get("message") or base.get("summary") or "").strip()
+        base["confidence_note"] = "当前没有足够的历史采样支撑预测，不能据此判断未来网络状态。"
+        return base
+
+    risk = _forecast_risk_view(data)
+    alerts = risk["alerts"]
+    window = _forecast_window_from_data(data)
+    _, _, display = _primary_target(row, data)
+    targets = sorted({a["target"] for a in alerts if a.get("target")})
+    target = targets[0] if len(targets) == 1 else ("多个 AP" if targets else display)
+    uncertainty = data.get("uncertainty") if isinstance(data.get("uncertainty"), dict) else {}
+    confidence_note = str(uncertainty.get("confidence_note") or "").strip() or (
+        "预警等级由历史趋势外推和越阈判据得到，不代表发生概率；预测结果不是未来实测。"
+    )
+    summary = risk["summary"]
+    if window and window["start"] not in summary and window["end"] not in summary:
+        summary = f"预测窗口 {_window_text(window)}：{summary}"
+
+    if alerts:
+        severity = risk["level"] if risk["level"] in {"high", "medium", "low"} else "medium"
+        if len(alerts) == 1:
+            first = alerts[0]
+            label = f"{target or '网络'} 预计{first['type_label'].replace('风险', '')}风险"
+        else:
+            label = f"预测窗口内 {len(alerts)} 项越阈风险"
+        current_state = "fault_active" if any(a.get("risk_state") == "ongoing" for a in alerts) else "unknown"
+        return {
+            "status": "performance_warning",
+            "label": label,
+            "target": target,
+            "severity": severity,
+            "current_state": current_state,
+            "summary": summary,
+            "confidence_note": confidence_note,
+        }
+    return {
+        "status": "normal",
+        "label": f"{display} 预测窗口未命中越阈风险",
+        "target": target,
+        "severity": "none",
+        "current_state": "unknown",
+        "summary": summary,
+        "confidence_note": confidence_note,
+    }
+
+
 def _insufficient_verdict(row: dict[str, Any] | None) -> dict[str, Any]:
     if not row:
         return {
@@ -775,6 +939,8 @@ def _build_verdict(primary: dict[str, Any] | None) -> dict[str, Any]:
         return _insufficient_verdict(None)
     tool = primary.get("tool_name")
     data = _row_data(primary)
+    if tool == "forecast":
+        return _forecast_verdict(primary)
     if tool == "fault_diagnosis":
         return _fault_verdict(primary)
     if tool == "query_kpi":
@@ -1447,11 +1613,106 @@ def _user_impact_facts(row: dict[str, Any]) -> list[dict[str, Any]]:
     return facts
 
 
+def _forecast_facts(row: dict[str, Any]) -> list[dict[str, Any]]:
+    data = _row_data(row)
+    eid = _row_eid(row)
+    dq = data.get("data_quality") if isinstance(data.get("data_quality"), dict) else {}
+    if str(data.get("data_status") or dq.get("data_status") or "") in {"no_data", "insufficient_data"}:
+        return []
+    window = _forecast_window_from_data(data) or _requested_window_from_data(data)
+    sample_count = data.get("sample_count")
+    if sample_count is None:
+        sample_count = dq.get("sample_count")
+    sc = sample_count if isinstance(sample_count, (int, float)) and not isinstance(sample_count, bool) else None
+    alerts = _forecast_risk_view(data)["alerts"]
+    alert_by_target: dict[tuple[str, str], list[str]] = {}
+    for alert in alerts:
+        alert_by_target.setdefault((alert["target"], alert["kind"]), []).append(alert["severity"])
+    facts: list[dict[str, Any]] = []
+
+    metrics = data.get("metrics") if isinstance(data.get("metrics"), list) else []
+    for metric in metrics:
+        if not isinstance(metric, dict):
+            continue
+        source = str(metric.get("source") or "")
+        label = str(metric.get("label") or metric.get("key") or "指标")
+        unit = str(metric.get("unit") or "")
+        object_id = str(metric.get("object_id") or "")
+        object_type = str(metric.get("object_type") or "network")
+        if source == "spectrum":
+            key = str(metric.get("key") or "")
+            is_power = key.endswith("power")
+            value = metric.get("predicted_min") if is_power else metric.get("predicted_max")
+            threshold = metric.get("threshold") if isinstance(metric.get("threshold"), dict) else None
+            threshold_value = threshold.get("value") if threshold else None
+            kind = "power" if is_power else "occupancy"
+            severities = alert_by_target.get((object_id, kind), [])
+            if severities and any(s in {"high", "critical"} for s in severities):
+                assessment = "critical"
+            elif severities or (threshold_value is not None and isinstance(value, (int, float))
+                                and (value < threshold_value if is_power else value > threshold_value)):
+                assessment = "warning"
+            else:
+                assessment = "normal"
+            stat = "min" if is_power else "max"
+            heading = "最低" if is_power else "最高"
+            fact = _make_fact(
+                eid=eid, tool="forecast", object_type=object_type, object_id=object_id or "network",
+                metric_key=key or ("spectrum_power" if is_power else "spectrum_occupancy"),
+                value=value, window=window, metric=label,
+                label=f"{object_id or '网络'} 预测{heading}{label}",
+                unit=unit, stat=stat, period="forecast_window",
+                assessment=assessment,
+                threshold_value=threshold_value if isinstance(threshold_value, (int, float)) else None,
+                threshold_operator=str(threshold.get("operator") or ("lt" if is_power else "gt")) if threshold else "gt",
+                threshold_label=str(threshold.get("label") or ("弱覆盖阈值" if is_power else "拥塞阈值")) if threshold else "",
+                sample_count=sc, digits=2,
+            )
+        elif source == "impact":
+            target_label = str(metric.get("target_label") or "全网")
+            fact = _make_fact(
+                eid=eid, tool="forecast", object_type=object_type, object_id=object_id or "network",
+                metric_key=str(metric.get("key") or "impact"),
+                value=metric.get("predicted_mean"), window=window, metric=label,
+                label=f"{target_label} {label} 预测均值",
+                unit=unit, stat="mean", period="forecast_window",
+                assessment="not_judged", sample_count=sc, digits=2,
+            )
+        else:
+            continue
+        if fact:
+            facts.append(fact)
+
+    if not facts:
+        for alert in alerts:
+            start, end = str(alert.get("start") or ""), str(alert.get("end") or "")
+            if not start or not end:
+                continue
+            span = f"{start[11:16] if len(start) >= 16 else start}–{end[11:16] if len(end) >= 16 else end}"
+            threshold = alert.get("threshold") if isinstance(alert.get("threshold"), dict) else {}
+            fact = _make_fact(
+                eid=eid, tool="forecast", object_type="ap", object_id=alert["target"] or "network",
+                metric_key=f"forecast_alert_{alert['kind']}", value=span, window=window,
+                metric=alert["type_label"], label=f"{alert['target'] or '网络'} {alert['type_label']}时段",
+                stat="range", period="forecast_window",
+                assessment="critical" if alert.get("severity") in {"high", "critical"} else "warning",
+                threshold_value=threshold.get("value") if isinstance(threshold.get("value"), (int, float)) else None,
+                threshold_operator=str(threshold.get("operator") or ("lt" if alert["kind"] == "power" else "gt")),
+                threshold_label=str(threshold.get("label") or alert["type_label"]),
+                sample_count=sc, raw_display=True,
+            )
+            if fact:
+                facts.append(fact)
+    return facts[:6]
+
+
 def _facts_for_row(row: dict[str, Any]) -> list[dict[str, Any]]:
     tool = row.get("tool_name")
     data = _row_data(row)
-    if data.get("data_status") in {"no_data", "insufficient_data"} and tool != "fault_diagnosis":
+    if data.get("data_status") in {"no_data", "insufficient_data"} and tool not in {"forecast", "fault_diagnosis"}:
         return []
+    if tool == "forecast":
+        return _forecast_facts(row)
     if tool == "fault_diagnosis":
         return _fault_facts(row)
     if tool == "query_kpi":
@@ -1701,6 +1962,41 @@ def _plan_from_v1(raw: dict[str, Any], eid: str) -> dict[str, Any] | None:
     }
 
 
+def _plans_from_forecast(data: dict[str, Any], eid: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    risk = data.get("risk") if isinstance(data.get("risk"), dict) else {}
+    alerts = risk.get("alerts") if isinstance(risk.get("alerts"), list) else data.get("alerts")
+    default_target = ""
+    if isinstance(alerts, list):
+        targets = sorted({str(a.get("target") or a.get("ap") or "") for a in alerts
+                          if isinstance(a, dict) and (a.get("target") or a.get("ap"))})
+        if len(targets) == 1:
+            default_target = targets[0]
+    for raw in data.get("plans") or []:
+        if not isinstance(raw, dict):
+            continue
+        if isinstance(raw.get("effects"), list) and "target_ap" in raw:
+            plan = {
+                "id": str(raw.get("id") or f"forecast-plan-{len(out) + 1}"),
+                "name": str(raw.get("name") or "候选方案"),
+                "target_ap": str(raw.get("target_ap") or default_target),
+                "parameters": list(raw.get("parameters") or []),
+                "effects": list(raw.get("effects") or []),
+                "rationale": str(raw.get("rationale") or ""),
+                "prerequisites": [str(x) for x in (raw.get("prerequisites") or []) if x],
+                "risks": [str(x) for x in (raw.get("risks") or []) if x],
+            }
+        else:
+            plan = _plan_from_v1(raw, eid)
+            if plan and not plan.get("target_ap"):
+                plan["target_ap"] = default_target
+        if plan:
+            plan["source"] = "forecast"
+            plan["evidence_ids"] = [eid] if eid else []
+            out.append(plan)
+    return out
+
+
 def _plans_from_simulation(data: dict[str, Any], eid: str) -> list[dict[str, Any]]:
     ranking = data.get("ranking") or []
     units = data.get("units") if isinstance(data.get("units"), dict) else {}
@@ -1821,9 +2117,18 @@ def _plan_absent_reason(rows: list[dict[str, Any]], plans: list[dict[str, Any]])
     primary = _primary_row({"evidence": rows})
     if primary:
         data = _row_data(primary)
+        tool = primary.get("tool_name")
+        if tool == "forecast":
+            reason = str(data.get("plan_absent_reason") or "").strip()
+            if reason:
+                return reason
+            if data.get("data_status") in {"no_data", "insufficient_data"}:
+                return "预测数据不足，未生成处置方案。"
+            if not _forecast_risk_view(data)["alerts"]:
+                return "预测窗口未命中越阈风险，按规则不生成处置方案。"
+            return "预测未返回可用处置方案。"
         if data.get("data_status") in {"no_data", "insufficient_data"}:
             return "数据不足，未生成方案。"
-        tool = primary.get("tool_name")
         if tool == "fault_diagnosis":
             detail = data.get("detail") if isinstance(data.get("detail"), dict) else {}
             reason = str(detail.get("plan_absent_reason") or "").strip()
@@ -1871,7 +2176,10 @@ def _collect_plans(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         tool = row.get("tool_name")
         data = _row_data(row)
         eid = _row_eid(row)
-        if tool == "simulate_plan_candidates" and data.get("data_status") == "ok":
+        if tool == "forecast":
+            for plan in _plans_from_forecast(data, eid):
+                add(plan)
+        elif tool == "simulate_plan_candidates" and data.get("data_status") == "ok":
             for plan in _plans_from_simulation(data, eid):
                 add(plan)
         elif tool == "fault_diagnosis" and data.get("data_status") == "ok":
@@ -1947,46 +2255,167 @@ def build_charts(result: Any) -> list[dict[str, Any]]:
         ap = str(ref.get("ap_id") or _primary_ap(row) or "")
         scenario = str(ref.get("scenario") or "")
 
-        def add(kind: str, object_type: str, object_id: str, metric: str) -> None:
+        def add(kind: str, object_type: str, object_id: str, metric: str, *,
+                win: dict[str, Any] | None = None, series: Any = None,
+                extra: dict[str, Any] | None = None) -> None:
+            chart_window = win or window
+            extra = extra or {}
             key = (kind, object_type, object_id, metric,
-                   (window or {}).get("start"), (window or {}).get("end"))
+                   (chart_window or {}).get("start"), (chart_window or {}).get("end"),
+                   extra.get("series_id"))
             if key in seen:
                 return
             seen.add(key)
-            charts.append({
+            chart: dict[str, Any] = {
                 "kind": kind,
                 "object_type": object_type,
                 "object_id": object_id,
                 "metric": metric,
-                "window": window,
+                "window": chart_window,
                 "evidence_ids": [eid] if eid else [],
-            })
+            }
+            if series is not None:
+                chart["series"] = series
+            for k, v in extra.items():
+                if v is not None:
+                    chart[k] = v
+            charts.append(chart)
 
-        if tool == "fault_diagnosis":
+        if tool == "forecast":
+            forecast_window = _forecast_window_from_data(data)
+            items = data.get("series") if isinstance(data.get("series"), list) else []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                kind = str(item.get("kind") or "forecast_trend")
+                if kind not in {"forecast_trend", "forecast_coverage"}:
+                    kind = "forecast_trend"
+                item_window = _forecast_window_from_data({"forecast_window": item.get("forecast_window")}) \
+                    or forecast_window
+                series = {
+                    "history": list(item.get("history") or []),
+                    "predicted": list(item.get("predicted") or []),
+                    "forecast_window": item_window,
+                }
+                add(
+                    kind,
+                    str(item.get("object_type") or "network"),
+                    str(item.get("object_id") or scenario or "network"),
+                    str(item.get("metric") or item.get("target_label") or "预测指标"),
+                    win=item_window,
+                    series=series,
+                    extra={
+                        "series_id": item.get("id"),
+                        "forecast_window": item_window,
+                        "source": item.get("source"),
+                        "unit": item.get("unit"),
+                        "threshold": item.get("threshold"),
+                        "criterion": item.get("criterion"),
+                        "has_interval": item.get("has_interval"),
+                        "related_alert_ids": item.get("related_alert_ids") or [],
+                        "band_count": item.get("band_count"),
+                    },
+                )
+        elif tool == "fault_diagnosis":
             detail = data.get("detail") if isinstance(data.get("detail"), dict) else {}
-            if detail.get("hourly_trend"):
-                add("trend", "ap" if ap else "network", ap or scenario, "RSRP")
+            trend = detail.get("hourly_trend")
+            if trend:
+                add("trend", "ap" if ap else "network", ap or scenario, "RSRP",
+                    series=trend if isinstance(trend, (list, dict)) else None)
         elif tool == "query_kpi":
             add("trend", "ap" if ap else ("ue" if ref.get("user_id") else "network"),
                 ap or str(ref.get("user_id") or scenario), "RSRP")
         elif tool == "compare_windows":
-            metrics = data.get("metrics") if isinstance(data.get("metrics"), dict) else {}
+            cur = data.get("current_window") if isinstance(data.get("current_window"), dict) else {}
+            base = data.get("baseline_window") if isinstance(data.get("baseline_window"), dict) else {}
+            cur_metrics = cur.get("metrics") if isinstance(cur.get("metrics"), dict) else {}
+            base_metrics = base.get("metrics") if isinstance(base.get("metrics"), dict) else {}
+            comp = data.get("comparison") if isinstance(data.get("comparison"), dict) else {}
             requested = (data.get("parameters") or {}).get("metrics") if isinstance(data.get("parameters"), dict) else None
             metric_key = ""
             if isinstance(requested, list) and requested:
                 metric_key = str(requested[0])
-            elif metrics:
-                metric_key = sorted(metrics.keys())[0]
+            elif cur_metrics:
+                metric_key = sorted(cur_metrics.keys())[0]
             if metric_key:
+                cur_win = _window_from_data({"effective_window": cur.get("effective")}) or window
+                base_ref = {"start_time": ref.get("baseline_start"), "end_time": ref.get("baseline_end")}
+                base_win = (_window_from_data({"effective_window": base.get("effective")})
+                            or _window_from_query_ref(base_ref))
+                compare_series = []
+                for key in list(cur_metrics.keys())[:6]:
+                    meta = _metric_meta(key)
+                    c = cur_metrics.get(key) if isinstance(cur_metrics.get(key), dict) else {}
+                    b = base_metrics.get(key) if isinstance(base_metrics.get(key), dict) else {}
+                    change = comp.get(key) if isinstance(comp.get(key), dict) else {}
+                    compare_series.append({
+                        "metric": meta["metric"],
+                        "label": meta["label"],
+                        "unit": c.get("unit") or meta["unit"],
+                        "current": {"mean": c.get("mean"), "sample_count": c.get("sample_count"),
+                                    "window": cur_win},
+                        "baseline": {"mean": b.get("mean"), "sample_count": b.get("sample_count"),
+                                     "window": base_win},
+                        "mean_change_pct": change.get("mean_change_pct"),
+                    })
                 add("comparison", "ap" if ap else ("ue" if ref.get("user_id") else "network"),
-                    ap or str(ref.get("user_id") or scenario), _metric_meta(metric_key)["metric"])
+                    ap or str(ref.get("user_id") or scenario), _metric_meta(metric_key)["metric"],
+                    extra={"series": {
+                        "current_window": cur_win,
+                        "baseline_window": base_win,
+                        "metrics": compare_series,
+                    }})
         elif tool == "get_heatmap":
             metric_key = str(data.get("metric") or "rsrp")
             add("coverage", "area", scenario, _metric_meta(metric_key)["metric"])
+        elif tool == "query_spectrum":
+            bands = data.get("bands") if isinstance(data.get("bands"), list) else []
+            add("spectrum", "ap" if ap else "network", ap or scenario, "频谱",
+                series={
+                    "bands": bands,
+                    "thresholds": data.get("thresholds") or {},
+                    "threshold_counts": data.get("threshold_counts") or {},
+                    "scope": data.get("scope") or {},
+                })
         elif tool == "get_topology":
             add("connections", "network", scenario, "")
         elif tool == "simulate_plan_candidates":
             add("comparison", "ap", ap or scenario, "RSRP")
+        elif tool == "analyze_user_impact":
+            per_ue = data.get("per_ue") if isinstance(data.get("per_ue"), list) else []
+            counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
+            if not counts:
+                counts = {
+                    "benefited": len(data.get("benefited_ues") or []),
+                    "degraded": len(data.get("degraded_ues") or []),
+                    "unknown": len(data.get("unknown_ues") or []),
+                    "unchanged": len(data.get("unchanged_ues") or []),
+                }
+            add("user_impact", "ap" if ap else "network", ap or scenario, "用户影响",
+                series={
+                    "counts": counts,
+                    "per_ue": per_ue[:200],
+                    "per_ue_total": len(per_ue),
+                    "effects": data.get("effects") or {},
+                })
+        elif tool == "run_registered_test":
+            hyp = data.get("hypothesis") if isinstance(data.get("hypothesis"), dict) else {}
+            if not hyp:
+                continue
+            object_type, object_id, _ = _primary_target(row, data)
+            hyp_window = _window_from_hypothesis(hyp) or window
+            add("hypothesis", object_type, object_id, str(hyp.get("title") or "原因假设"),
+                win=hyp_window,
+                series={
+                    "hypothesis_id": hyp.get("hypothesis_id") or hyp.get("test_id"),
+                    "title": hyp.get("title"),
+                    "status": hyp.get("status"),
+                    "metrics": hyp.get("metrics") or {},
+                    "support_evidence": list(hyp.get("support_evidence") or [])[:20],
+                    "refute_evidence": list(hyp.get("refute_evidence") or [])[:20],
+                    "missing_info": list(hyp.get("missing_info") or [])[:10],
+                    "window": hyp_window,
+                })
     return charts
 
 
@@ -2014,7 +2443,10 @@ def _build_data_quality(primary: dict[str, Any] | None, rows: list[dict[str, Any
     tool = primary.get("tool_name")
     query_ref = data.get("query_ref") if isinstance(data.get("query_ref"), dict) else {}
     req = requested_window or _window_from_query_ref(query_ref)
-    eff = _window_from_data(data)
+    eff = _forecast_history_window(data) if tool == "forecast" else _window_from_data(data)
+    if tool == "forecast":
+        dq = data.get("data_quality") if isinstance(data.get("data_quality"), dict) else {}
+        eff = _forecast_history_window({"history_window": dq.get("effective_window")}) or eff
     notices: list[str] = []
     for row in rows:
         if not _row_ok(row):
@@ -2033,7 +2465,8 @@ def _build_data_quality(primary: dict[str, Any] | None, rows: list[dict[str, Any
         status = "no_data"
     elif tool == "simulate_plan_candidates" and not (data.get("ranking") or []):
         status = "insufficient_data"
-    elif req and eff and (str(req.get("start")) != eff.get("start") or str(req.get("end")) != eff.get("end")):
+    elif (req and eff and tool != "forecast"
+          and (str(req.get("start")) != eff.get("start") or str(req.get("end")) != eff.get("end"))):
         status = "clipped"
     elif any(k in "；".join(notices) for k in ("裁剪", "超出", "实际仅分析")):
         status = "clipped"
@@ -2069,6 +2502,12 @@ def _sample_count_for(tool: str | None, data: dict[str, Any]) -> int | None:
         cur = data.get("current_window") if isinstance(data.get("current_window"), dict) else {}
         sc = cur.get("sample_count")
         return int(sc) if isinstance(sc, (int, float)) and not isinstance(sc, bool) else None
+    if tool == "forecast":
+        dq = data.get("data_quality") if isinstance(data.get("data_quality"), dict) else {}
+        sc = data.get("sample_count")
+        if sc is None:
+            sc = dq.get("sample_count")
+        return int(sc) if isinstance(sc, (int, float)) and not isinstance(sc, bool) else None
     if tool == "get_heatmap":
         sc = data.get("sample_points")
         return int(sc) if isinstance(sc, (int, float)) and not isinstance(sc, bool) else None
@@ -2093,6 +2532,23 @@ def _build_limitations(primary: dict[str, Any] | None, rows: list[dict[str, Any]
         if text and text not in limitations:
             limitations.append(text)
 
+    tools = {row.get("tool_name") for row in rows if _row_ok(row)}
+    primary_tool = primary.get("tool_name") if primary else None
+    if primary_tool == "forecast" and primary:
+        data = _row_data(primary)
+        for item in data.get("limitations") or []:
+            add(str(item).replace("**", "").replace("`", "").strip())
+        if not limitations:
+            uncertainty = data.get("uncertainty") if isinstance(data.get("uncertainty"), dict) else {}
+            note = str(uncertainty.get("confidence_note") or "").strip()
+            if note:
+                add(note)
+            add("预测结果基于历史数据外推，不是未来实测。")
+        dq = data.get("data_quality") if isinstance(data.get("data_quality"), dict) else {}
+        if str(data.get("data_status") or dq.get("data_status") or "") in {"no_data", "insufficient_data"}:
+            add("当前历史采样不足以支撑预测，未生成风险等级与处置方案。")
+        return limitations
+
     if data_quality.get("data_status") == "clipped":
         add("请求时间窗口超出可用数据范围，已按实际有效区间分析。")
     if data_quality.get("data_status") == "no_data":
@@ -2100,8 +2556,6 @@ def _build_limitations(primary: dict[str, Any] | None, rows: list[dict[str, Any]
     elif data_quality.get("data_status") == "insufficient_data":
         add("当前窗口可用采样不足，无法给出可靠判断。")
 
-    tools = {row.get("tool_name") for row in rows if _row_ok(row)}
-    primary_tool = primary.get("tool_name") if primary else None
     if "fault_diagnosis" in tools:
         detail = {}
         if primary_tool == "fault_diagnosis" and primary:
@@ -2184,6 +2638,8 @@ def _build_coverage(rows: list[dict[str, Any]], plans: list[dict[str, Any]],
 # ============================ 可读证据 ============================
 def _evidence_window(row: dict[str, Any]) -> dict[str, str] | None:
     data = _row_data(row)
+    if row.get("tool_name") == "forecast":
+        return _forecast_window_from_data(data) or _requested_window_from_data(data)
     if row.get("tool_name") == "run_registered_test":
         hyp = data.get("hypothesis") if isinstance(data.get("hypothesis"), dict) else {}
         return _window_from_hypothesis(hyp) or _requested_window_from_data(data)
@@ -2237,6 +2693,25 @@ def _evidence_targets(row: dict[str, Any]) -> list[dict[str, str]]:
                 meta = _metric_meta(str(ev["metric"]))
                 if meta["metric"] not in metrics:
                     metrics.append(meta["metric"])
+    elif tool == "forecast":
+        for item in data.get("metrics") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key") or "")
+            label = str(item.get("label") or "")
+            metric = ""
+            if key.endswith("power") or "功率" in label or "弱覆盖" in label:
+                metric = "频谱功率"
+            elif key.endswith("occupancy") or "占用" in label or "拥塞" in label:
+                metric = "频谱占用率"
+            elif "sinr" in key.lower() or "SINR" in label:
+                metric = "SINR"
+            elif "throughput" in key.lower() or "吞吐" in label:
+                metric = "吞吐量"
+            if metric and metric not in metrics:
+                metrics.append(metric)
+        if not metrics:
+            metrics = ["频谱功率"]
     elif tool == "get_heatmap":
         metrics = [_metric_meta(str(data.get("metric") or "rsrp"))["metric"]]
     elif tool == "query_spectrum":
@@ -2260,6 +2735,10 @@ def _evidence_title(row: dict[str, Any]) -> str:
     if not _row_ok(row):
         return f"{label}未完成"
     object_type, object_id, display = _primary_target(row, data)
+    if tool == "forecast":
+        if display and display not in {"网络", "network"}:
+            return f"{display} 预测研判"
+        return "预测研判"
     if tool == "get_heatmap":
         metric = _metric_meta(str(data.get("metric") or "rsrp"))["metric"]
         return f"{display or '区域'} {metric}覆盖热力"
@@ -2281,6 +2760,14 @@ def _evidence_summary(row: dict[str, Any]) -> str:
     tool = str(row.get("tool_name") or "")
     data = _row_data(row)
     detail = data.get("detail") if isinstance(data.get("detail"), dict) else {}
+    if tool == "forecast":
+        dq = data.get("data_quality") if isinstance(data.get("data_quality"), dict) else {}
+        if str(data.get("data_status") or dq.get("data_status") or "") in {"no_data", "insufficient_data"}:
+            return str(data.get("message") or "历史采样不足，暂无法给出可靠预测。").strip()
+        win = _forecast_window_from_data(data)
+        risk = _forecast_risk_view(data)
+        prefix = f"预测窗口 {_window_text(win)}：" if win else ""
+        return f"{prefix}{risk['summary']}".strip()
     if tool == "fault_diagnosis":
         if _fault_has_no_data(data):
             return str(detail.get("cause") or data.get("reply") or "该窗口没有可用采样。").strip()

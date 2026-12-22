@@ -343,3 +343,469 @@ def warm_up() -> None:
                 _warm_state["done"] = True
 
     threading.Thread(target=run, name="prophet-warmup", daemon=True).start()
+
+
+# ============================================================================
+# V2 预测研判：结构化输出（风险/不确定性/摘要指标/图表序列/方案）
+# ============================================================================
+V2_WEAK_POWER_DBM = -95.0
+V2_CONGESTION_OCC_PCT = 80.0
+V2_MIN_CROSSING_RATIO = 0.8
+V2_MIN_CROSSING_MINUTES = 3
+_RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
+
+
+def _finite(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def _round_opt(value, digits: int = 2):
+    number = _finite(value)
+    if number is None:
+        return None
+    return round(number, digits)
+
+
+def _window_dict(win):
+    if isinstance(win, dict) and win.get("start") and win.get("end"):
+        return {"start": str(win["start"]), "end": str(win["end"])}
+    if isinstance(win, (list, tuple)) and len(win) == 2 and win[0] and win[1]:
+        return {"start": str(win[0]), "end": str(win[1])}
+    return None
+
+
+def _sample_indices(count: int, limit: int) -> list[int]:
+    if count <= 0:
+        return []
+    limit = max(1, int(limit))
+    if count <= limit:
+        return list(range(count))
+    if limit == 1:
+        return [0]
+    return sorted({int(round(i * (count - 1) / (limit - 1))) for i in range(limit)})
+
+
+def _downsample(points: list[dict], max_points: int) -> list[dict]:
+    return [points[i] for i in _sample_indices(len(points), max_points)]
+
+
+def _spectrum_kind(spectrum: dict, alert_metric: str = "") -> str:
+    metric = str(spectrum.get("metric") or "").lower()
+    if metric in {"power", "occupancy"}:
+        return metric
+    sid = str(spectrum.get("id") or "")
+    if alert_metric in {"power", "occupancy"}:
+        return alert_metric
+    return "occupancy" if sid.endswith("-occupancy") else "power"
+
+
+def _alert_kind(alert: dict) -> str:
+    sid = str(alert.get("spectrumId") or "")
+    aid = str(alert.get("id") or "")
+    if sid.endswith("-occupancy") or "occupancy" in sid or "-cong" in aid:
+        return "occupancy"
+    if sid.endswith("-power") or "weak" in aid:
+        return "power"
+    return "unknown"
+
+
+def _threshold_for_metric(metric: str):
+    if metric == "power":
+        return {"metric": "power", "value": V2_WEAK_POWER_DBM, "unit": "dBm",
+                "operator": "lt", "label": "弱覆盖阈值"}
+    if metric == "occupancy":
+        return {"metric": "occupancy", "value": V2_CONGESTION_OCC_PCT, "unit": "%",
+                "operator": "gt", "label": "拥塞阈值"}
+    return None
+
+
+def _normalize_alert(alert: dict) -> dict:
+    metric = _alert_kind(alert)
+    threshold = _threshold_for_metric(metric)
+    type_label = {"power": "弱覆盖风险", "occupancy": "拥塞风险"}.get(metric, "越阈风险")
+    return {
+        "id": str(alert.get("id") or ""),
+        "target": str(alert.get("target") or ""),
+        "type": {"power": "weak_coverage", "occupancy": "congestion"}.get(metric, "unknown"),
+        "type_label": type_label,
+        "title": str(alert.get("title") or ""),
+        "summary": str(alert.get("summary") or ""),
+        "severity": str(alert.get("severity") or "unknown"),
+        "start": alert.get("start"),
+        "end": alert.get("end"),
+        "risk_state": str(alert.get("riskState") or alert.get("risk_state") or "predicted"),
+        "spectrum_id": alert.get("spectrumId") or alert.get("spectrum_id"),
+        "band_ids": list(alert.get("bandIds") or alert.get("band_ids") or []),
+        "threshold": threshold,
+        "observed_at": alert.get("observedAt") or alert.get("observed_at"),
+        "observed_consecutive_minutes": alert.get("observedConsecutiveMinutes",
+                                                     alert.get("observed_consecutive_minutes")),
+        "required_consecutive_minutes": alert.get("requiredConsecutiveMinutes",
+                                                   alert.get("required_consecutive_minutes")),
+        "segment": alert.get("segment"),
+        "segment_count": alert.get("segmentCount", alert.get("segment_count")),
+    }
+
+
+def _spectrum_points(spectrum: dict, metric: str, band_count: int, max_points: int) -> dict:
+    threshold = _threshold_for_metric(metric)
+    threshold_value = threshold["value"] if threshold else None
+    operator = threshold["operator"] if threshold else "lt"
+
+    def aggregate(frames) -> list[dict]:
+        points = []
+        for frame in frames or []:
+            if not isinstance(frame, dict):
+                continue
+            values = [v for v in (_finite(x) for x in (frame.get("values") or [])) if v is not None]
+            mean = round(sum(values) / len(values), 2) if values else None
+            breach_ratio = None
+            if threshold_value is not None and band_count > 0:
+                hits = sum(1 for v in values
+                           if (v < threshold_value if operator == "lt" else v > threshold_value))
+                breach_ratio = round(hits / band_count, 4)
+            points.append({
+                "time": str(frame.get("start") or frame.get("time") or ""),
+                "value": mean,
+                "breach_ratio": breach_ratio,
+            })
+        return _downsample(points, max_points)
+
+    history = aggregate(spectrum.get("history"))
+    predicted = aggregate(spectrum.get("predicted"))
+    hist_values = [p["value"] for p in history if p["value"] is not None]
+    pred_values = [p["value"] for p in predicted if p["value"] is not None]
+    pred_ratios = [p["breach_ratio"] for p in predicted if p["breach_ratio"] is not None]
+    return {
+        "history": history,
+        "predicted": predicted,
+        "history_mean": _round_opt(sum(hist_values) / len(hist_values)) if hist_values else None,
+        "predicted_mean": _round_opt(sum(pred_values) / len(pred_values)) if pred_values else None,
+        "predicted_min": min(pred_values) if pred_values else None,
+        "predicted_max": max(pred_values) if pred_values else None,
+        "predicted_peak_breach_ratio": max(pred_ratios) if pred_ratios else None,
+        "history_frames": len(spectrum.get("history") or []),
+        "predicted_frames": len(spectrum.get("predicted") or []),
+    }
+
+
+def _impact_points(impact: dict, max_points: int) -> dict:
+    history = []
+    for point in impact.get("history") or []:
+        if not isinstance(point, dict):
+            continue
+        history.append({"time": str(point.get("time") or ""),
+                        "value": _round_opt(point.get("value"))})
+    predicted = []
+    for point in impact.get("predicted") or []:
+        if not isinstance(point, dict):
+            continue
+        predicted.append({
+            "time": str(point.get("time") or ""),
+            "value": _round_opt(point.get("value")),
+            "lower": _round_opt(point.get("lower")),
+            "upper": _round_opt(point.get("upper")),
+        })
+    history = _downsample(history, max_points)
+    predicted = _downsample(predicted, max_points)
+    hist_values = [p["value"] for p in history if p["value"] is not None]
+    pred_values = [p["value"] for p in predicted if p["value"] is not None]
+    return {
+        "history": history,
+        "predicted": predicted,
+        "history_mean": _round_opt(sum(hist_values) / len(hist_values)) if hist_values else None,
+        "predicted_mean": _round_opt(sum(pred_values) / len(pred_values)) if pred_values else None,
+        "predicted_min": min(pred_values) if pred_values else None,
+        "predicted_max": max(pred_values) if pred_values else None,
+        "history_points": len(impact.get("history") or []),
+        "predicted_points": len(impact.get("predicted") or []),
+    }
+
+
+def _extract_plans_payload(plans_payload) -> dict:
+    if isinstance(plans_payload, list):
+        return {"plans": plans_payload}
+    if isinstance(plans_payload, dict):
+        if isinstance(plans_payload.get("data"), dict):
+            return plans_payload["data"]
+        return plans_payload
+    return {}
+
+
+def build_forecast_summary(preview: dict, *, plans_payload=None,
+                           target_window: dict | None = None,
+                           max_points: int = 60) -> dict:
+    """把一轮预测预览整理为 V2 可直接消费的结构化预测证据。"""
+    data = preview if isinstance(preview, dict) else {}
+    plans_doc = _extract_plans_payload(plans_payload)
+    forecast_id = str(data.get("forecast_id") or data.get("id") or "")
+    scenario = str(data.get("scenario") or "")
+    base_time = data.get("base_time") or data.get("baseTime")
+    history_window = _window_dict(data.get("history_window") or data.get("history"))
+    forecast_window = _window_dict(data.get("forecast_window") or data.get("forecast"))
+    target = _window_dict(target_window or data.get("target_window") or data.get("targetWindow"))
+    horizon_minutes = data.get("horizon_minutes", data.get("horizonMinutes"))
+    if horizon_minutes is None and forecast_window:
+        try:
+            horizon_minutes = int((
+                datetime.strptime(forecast_window["end"], "%Y-%m-%d %H:%M:%S")
+                - datetime.strptime(forecast_window["start"], "%Y-%m-%d %H:%M:%S")
+            ).total_seconds() // 60)
+        except (TypeError, ValueError):
+            horizon_minutes = None
+
+    spectra = [s for s in (data.get("spectra") or []) if isinstance(s, dict)]
+    impacts = [i for i in (data.get("impacts") or []) if isinstance(i, dict)]
+    raw_alerts = [a for a in (data.get("alerts") or []) if isinstance(a, dict)]
+    alerts = [_normalize_alert(a) for a in raw_alerts]
+    provided_status = str(data.get("status") or "").lower()
+    provided_data_status = str(data.get("data_status") or "").lower()
+    insufficient = (provided_status in {"insufficient_data", "unavailable"}
+                    or provided_data_status in {"insufficient_data", "no_data"})
+    if not insufficient and not spectra and not impacts and not data.get("series"):
+        insufficient = True
+    status = "insufficient_data" if insufficient else "ready"
+    message = str(data.get("message") or data.get("reply") or "").strip()
+    if insufficient and not message:
+        message = "历史窗口内没有足够的频谱/网络采样，暂无法给出可靠预测。"
+
+    severity = "none"
+    for alert in alerts:
+        sev = alert.get("severity") if alert.get("severity") in _RISK_ORDER else "medium"
+        if _RISK_ORDER.get(sev, 0) > _RISK_ORDER.get(severity, 0):
+            severity = sev
+    if insufficient:
+        risk_level = "unknown"
+    elif alerts:
+        risk_level = severity
+    else:
+        risk_level = "none"
+
+    if insufficient:
+        risk_summary = message
+    elif alerts:
+        names = "、".join(
+            f"{a.get('target') or '对象未明确'} {a.get('type_label') or '越阈风险'}"
+            for a in alerts[:3])
+        if len(alerts) > 3:
+            names += f" 等 {len(alerts)} 项"
+        level_cn = {"high": "高风险", "medium": "中风险", "low": "低风险"}.get(risk_level, "风险")
+        risk_summary = f"预测窗口内检出 {len(alerts)} 条越阈风险，最高为{level_cn}：{names}。"
+    else:
+        risk_summary = "预测窗口内未命中越阈风险；按当前趋势外推，不代表未来一定正常。"
+    risk = {
+        "level": risk_level,
+        "alert_count": len(alerts),
+        "alerts": alerts,
+        "summary": risk_summary,
+        "criteria": {
+            "weak_power_dbm": V2_WEAK_POWER_DBM,
+            "congestion_occupancy_pct": V2_CONGESTION_OCC_PCT,
+            "min_crossing_ratio": V2_MIN_CROSSING_RATIO,
+            "min_crossing_minutes": V2_MIN_CROSSING_MINUTES,
+        },
+    }
+
+    metrics: list[dict] = []
+    series: list[dict] = []
+    all_alerts_by_spectrum: dict[str, list[str]] = {}
+    for a in alerts:
+        sid = str(a.get("spectrum_id") or "")
+        if sid:
+            all_alerts_by_spectrum.setdefault(sid, []).append(str(a.get("id") or ""))
+
+    max_band_count = 0
+    for spectrum in spectra:
+        metric = _spectrum_kind(spectrum)
+        ap = str(spectrum.get("observationId") or spectrum.get("observation_id")
+                 or spectrum.get("observationLabel") or "")
+        sid = str(spectrum.get("id") or f"{ap}-{metric}")
+        bands = spectrum.get("bands") or []
+        band_count = len(bands)
+        max_band_count = max(max_band_count, band_count)
+        threshold = _threshold_for_metric(metric)
+        points = _spectrum_points(spectrum, metric, band_count, max_points)
+        label = "频谱功率" if metric == "power" else "频谱占用率"
+        unit = str(spectrum.get("unit") or ("dBm" if metric == "power" else "%"))
+        related = sorted(set(all_alerts_by_spectrum.get(sid, [])))
+        if not related:
+            related = sorted({str(a.get("id") or "") for a in alerts
+                              if str(a.get("target") or "") == ap and _alert_kind(a) == metric
+                              and a.get("id")})
+        series.append({
+            "id": f"forecast-series-{sid}",
+            "kind": "forecast_coverage",
+            "object_type": "ap" if ap else "network",
+            "object_id": ap or scenario or "network",
+            "metric": label,
+            "unit": unit,
+            "source": f"spectrum:{metric}",
+            "threshold": threshold,
+            "criterion": {"min_ratio": V2_MIN_CROSSING_RATIO,
+                          "min_minutes": V2_MIN_CROSSING_MINUTES},
+            "band_count": band_count,
+            "related_alert_ids": related,
+            "priority": 0 if related else 2,
+            "history": points["history"],
+            "predicted": points["predicted"],
+            "forecast_window": forecast_window,
+        })
+        metrics.append({
+            "key": f"spectrum_{metric}",
+            "source": "spectrum",
+            "object_type": "ap" if ap else "network",
+            "object_id": ap or scenario or "network",
+            "label": label,
+            "unit": unit,
+            "threshold": threshold,
+            "history_mean": points["history_mean"],
+            "predicted_mean": points["predicted_mean"],
+            "predicted_min": points["predicted_min"],
+            "predicted_max": points["predicted_max"],
+            "predicted_peak_breach_ratio": points["predicted_peak_breach_ratio"],
+            "history_frames": points["history_frames"],
+            "predicted_frames": points["predicted_frames"],
+            "band_count": band_count,
+        })
+
+    for impact in impacts:
+        key = str(impact.get("id") or "")
+        label = str(impact.get("label") or key or "指标")
+        unit = str(impact.get("unit") or "")
+        target_label = str(impact.get("targetLabel") or impact.get("target_label") or "全网")
+        points = _impact_points(impact, max_points)
+        object_type = "network" if target_label in {"全网", "network", ""} else "ap"
+        object_id = (scenario or "network") if object_type == "network" else target_label
+        has_interval = any(p.get("lower") is not None or p.get("upper") is not None
+                           for p in points["predicted"])
+        series.append({
+            "id": f"forecast-series-{key or label}",
+            "kind": "forecast_trend",
+            "object_type": object_type,
+            "object_id": object_id,
+            "target_label": target_label,
+            "metric": label,
+            "unit": unit,
+            "source": "impact",
+            "threshold": None,
+            "has_interval": has_interval,
+            "related_alert_ids": [],
+            "priority": 1,
+            "history": points["history"],
+            "predicted": points["predicted"],
+            "forecast_window": forecast_window,
+        })
+        metrics.append({
+            "key": key,
+            "source": "impact",
+            "object_type": object_type,
+            "object_id": object_id,
+            "target_label": target_label,
+            "label": label,
+            "unit": unit,
+            "history_mean": points["history_mean"],
+            "predicted_mean": points["predicted_mean"],
+            "predicted_min": points["predicted_min"],
+            "predicted_max": points["predicted_max"],
+            "has_interval": has_interval,
+            "history_points": points["history_points"],
+            "predicted_points": points["predicted_points"],
+        })
+
+    series.sort(key=lambda item: (item.get("priority", 9), item.get("id") or ""))
+    impact_has_interval = any(bool(m.get("has_interval")) for m in metrics
+                              if m.get("source") == "impact")
+
+    uncertainty = {
+        "probability_available": False,
+        "risk_is_probability": False,
+        "spectrum_interval_available": False,
+        "impact_interval_available": impact_has_interval,
+        "impact_interval_level": "approx_1.96_sigma_empirical" if impact_has_interval else None,
+        "confidence_note": (
+            "预警等级由历史趋势外推和越阈判据得到，不代表风险发生概率；"
+            "频谱未来帧没有统计置信区间；SINR/吞吐量区间为历史拟合残差经验区间，非校准置信度。"
+        ),
+    }
+
+    plans = plans_doc.get("plans") if isinstance(plans_doc.get("plans"), list) else []
+    plan_absent_reason = str(plans_doc.get("plan_absent_reason") or plans_doc.get("message") or "").strip()
+    if not plans:
+        if insufficient:
+            plan_absent_reason = "预测数据不足，未生成处置方案。"
+        elif not alerts:
+            plan_absent_reason = "预测窗口未命中越阈风险，按规则不生成处置方案。"
+        elif not plan_absent_reason:
+            plan_absent_reason = "本轮预测尚未返回可用处置方案。"
+
+    history_frames = max((m.get("history_frames") or 0 for m in metrics), default=0)
+    predicted_frames = max((m.get("predicted_frames") or 0 for m in metrics), default=0)
+    data_quality = {
+        "data_status": "insufficient_data" if insufficient else "ok",
+        "reason": message if insufficient else "",
+        "effective_window": history_window,
+        "history_window": history_window,
+        "forecast_window": forecast_window,
+        "sample_count": data.get("sample_count"),
+        "history_frame_count": history_frames,
+        "predicted_frame_count": predicted_frames,
+        "spectrum_series_count": len(spectra),
+        "impact_series_count": len(impacts),
+        "band_count": max_band_count,
+    }
+
+    limitations: list[str] = []
+    if insufficient:
+        limitations.append(message)
+        limitations.append("预测数据不足，不能据此判断未来一定没有风险。")
+    else:
+        limitations.append("预测结果基于基准时刻前的历史频谱与网络指标外推，不是未来实测。")
+        limitations.append("频谱风险按阻尼趋势外推与连续越阈判据给出，预警等级不代表发生概率。")
+        if spectra:
+            limitations.append("频谱未来帧未提供统计置信区间，不能据此给出风险发生概率。")
+        if impact_has_interval:
+            limitations.append("SINR/吞吐量预测区间为历史拟合残差经验区间，不是校准后的置信度。")
+        if not alerts:
+            limitations.append("预测窗口未命中越阈风险不代表未来一定正常。")
+        if plans:
+            basis_window = plans_doc.get("basisWindow") or plans_doc.get("basis_window")
+            if isinstance(basis_window, dict) and basis_window.get("start") and basis_window.get("end"):
+                limitations.append(
+                    f"方案效应基于基准前实测窗口 {basis_window['start']} ~ {basis_window['end']} 等效测算，"
+                    "不是未来时段实测结果。")
+            else:
+                limitations.append("方案效应基于基准前实测窗口等效测算，不是未来时段实测结果。")
+        if plans_doc.get("disclaimer"):
+            limitations.append(str(plans_doc["disclaimer"]))
+
+    return {
+        "forecast_id": forecast_id,
+        "scenario": scenario,
+        "status": status,
+        "data_status": "insufficient_data" if insufficient else "ok",
+        "message": message,
+        "base_time": base_time,
+        "horizon_minutes": horizon_minutes,
+        "history_window": history_window,
+        "forecast_window": forecast_window,
+        "target_window": target,
+        "effective_window": history_window,
+        "method": str(data.get("method") or "阻尼趋势外推"),
+        "method_note": "频谱/影响指标采用历史趋势外推；越阈判据与 V1 预测预警一致。",
+        "risk": risk,
+        "uncertainty": uncertainty,
+        "metrics": metrics,
+        "series": series,
+        "plans": plans,
+        "plan_absent_reason": plan_absent_reason,
+        "plan_basis": plans_doc.get("basis") if isinstance(plans_doc.get("basis"), dict) else None,
+        "plan_disclaimer": plans_doc.get("disclaimer"),
+        "data_quality": data_quality,
+        "limitations": limitations,
+    }
