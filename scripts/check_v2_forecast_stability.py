@@ -151,6 +151,12 @@ def validate(row):
             if not points or any(not p["forecast"]["start"]<=x["time"]<=p["forecast"]["end"] for x in points):
                 issues.append("预测序列缺失或越界")
                 break
+    if name == "ap01":
+        names = {x.get("name") for x in d["plans"]}
+        if len(d["plans"]) != 2 or names != {"邻区负载均衡", "新增载波扩容"}:
+            issues.append("AP-01 拥塞样例缺少分流或载波扩容方案")
+        if (check.get("plan_comparison") or {}).get("status") == "invalid":
+            issues.append("AP-01 候选方案未通过校验")
     if name=="public":
         if DEBUG.intersection(d) or any("versions" in e for e in ev) or set(check)-{"ok","revised"}:
             issues.append("普通响应含调试信息")

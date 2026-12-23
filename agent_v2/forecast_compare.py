@@ -44,6 +44,42 @@ def objective(question, alerts):
     return None
 
 
+def _valid_parameter(param, simulated):
+    """枚举只接受模板声明的非空选项，数值型保留边界和仿真一致性检查。"""
+    kind = param.get("type", "number")
+    current, value = param["currentValue"], param["suggestedValue"]
+    if kind == "enum":
+        options = param.get("options")
+        if not isinstance(options, list) or not options:
+            return False
+        allowed = set()
+        for option in options:
+            item = option.get("value") if isinstance(option, dict) else None
+            if not isinstance(item, str) or not item.strip() or item in allowed:
+                return False
+            allowed.add(item)
+        if param["key"] == "capacity" and not allowed <= {"none", "one_carrier"}:
+            return False
+        return (all(isinstance(x, str) and x in allowed for x in (current, value, simulated))
+                and value == simulated)
+    if kind != "number" or param["key"] == "capacity":
+        return False
+    if not all(finite(x) for x in (current, value, simulated)) or value != simulated:
+        return False
+    for name, sign in (("min", 1), ("max", -1)):
+        bound = param.get(name)
+        if bound is not None and (not finite(bound) or sign * (value - bound) < 0):
+            return False
+    return True
+
+
+def _parameter_text(raw, shown):
+    if raw.get("type") == "enum":
+        labels = {o["value"]: o.get("label") or o["value"] for o in raw["options"]}
+        return f'{shown["name"]} {labels[raw["currentValue"]]}→{labels[raw["suggestedValue"]]}'
+    return f'{shown["name"]} {shown["current"]}{shown["unit"]}→{shown["suggested"]}{shown["unit"]}'
+
+
 def verify(raw, plan, data):
     """以方案服务和预览为准，不信任回答或展示卡中的派生差值。"""
     basis=raw["basis"]
@@ -70,12 +106,8 @@ def verify(raw, plan, data):
     seen=set()
     for param in raw["parameters"]:
         k=param["key"]
-        val=param["suggestedValue"]
         if (k in seen or param["objectId"]!=ap or param.get("unavailableReason")
-                or not finite(val) or not finite(param["currentValue"])
-                or val!=sim["parameterValues"][k]
-                or any(finite(param.get(bound)) and sign*(val-param[bound])<0
-                       for bound,sign in (("min",1),("max",-1)))):
+                or not _valid_parameter(param, sim["parameterValues"][k])):
             raise ValueError("参数不可用或与仿真输入不匹配")
         seen.add(k)
     metrics={}
@@ -101,8 +133,19 @@ def fmt(n):
 def compare(question,data,original,plans):
     """返回用户可读说明与调试信息，排名不改变原方案顺序或 ID。"""
     requested=bool(re.search(r"方案|对策|推荐|怎么处理|如何优化|怎么优化|怎么调整",question))
-    if re.search(r"(?:不需要|无需|不要|不用|别|不必|暂不)(?:给出|提供|推荐|比较|展示|列出|生成|给|任何|处理|优化|具体|候选|的|\s)*方案",question):
-        return "",{"status":"declined"}
+    compact = re.sub(r"\s+", "", question)
+    # 只限制“推荐”时仍保留用户主动要求的比较，不按告警类型推断首选。
+    negative = r"(?:不需要|无需|不要|不用|别|不必|暂不|不)"
+    compare_only = bool(
+        re.search(r"(?:比较|对比)[^，。！？；]{0,12}方案|方案(?:的)?(?:比较|对比)|仅比较|只比较|只对比|仅对比", compact)
+        and re.search(negative + r"(?:给我|给出|做|进行)?(?:推荐|排名|排序|指定首选)", compact)
+    )
+    decline = re.search(
+        negative + r"(?:给我|给出|提供|推荐|比较|对比|展示|列出|生成|考虑|显示|看|给|任何|处理|优化|具体|候选|的)*"
+        r"(?:方案|建议|对策)(?!中|里|的)", compact)
+    if decline and (not compare_only or "推荐" not in decline.group()):
+        return "", {"status": "declined"}
+    requested = requested or compare_only
     if not plans and not original:
         if not requested:
             return "",{"status":"not_requested"}
@@ -121,8 +164,10 @@ def compare(question,data,original,plans):
         return "候选方案的对象、参数或仿真基线未能核实，已暂停方案展示和推荐。",{"status":"invalid"}
     if not requested:
         return "",{"status":"not_requested","verified":True}
-    goal=objective(question,data["risk"]["alerts"])
+    goal=None if compare_only else objective(question,data["risk"]["alerts"])
     info={"status":"compared","goal":goal,"recommended_id":None,"ranking":[]}
+    if compare_only:
+        info["compare_only"] = True
     ap=plans[0]["target_ap"]
     hist=data["history_window"]
     lines=[f'{ap} 方案比较（历史基线 {hist["start"]} 至 {hist["end"]}）']
@@ -145,12 +190,14 @@ def compare(question,data,original,plans):
             best=plans[order[0]]
             info["recommended_id"]=best["id"]
             lines.append(f'仅按{goal}改善幅度，建议优先复核「{best["name"]}」。')
+    elif compare_only:
+        lines.append("按要求仅比较效果和代价，不推荐或排名。")
     else:
         lines.append("没有明确的单一可比目标或缺少约束数据，仅列出效果和代价，不作综合排名。")
     for i in order:
         plan=plans[i]
-        params="、".join(f'{q["name"]} {q["current"]}{q["unit"]}→{q["suggested"]}{q["unit"]}'
-                        for q in plan["parameters"])
+        params="、".join(_parameter_text(r, q) for r, q in
+                        zip(raw[plan["id"]]["parameters"], plan["parameters"], strict=True))
         details=[]
         for label in dict.fromkeys([goal,"RSRP","吞吐量"]):
             if not label:
@@ -171,7 +218,7 @@ def compare(question,data,original,plans):
 
 def attach(view,plans,question,data,original):
     text,info=compare(question,data,original,plans)
-    if info["status"]=="declined":
+    if info["status"]=="declined" or info.get("compare_only"):
         view["recommendations"]=[]
     elif info["status"]=="invalid":
         view["recommendations"]=[]
