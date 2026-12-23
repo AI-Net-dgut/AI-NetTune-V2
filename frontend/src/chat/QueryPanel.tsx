@@ -439,7 +439,7 @@ export default function QueryPanel({ analysisMode, onAnalysisModeChange, v2, v2A
     </div>
     {forecastMode && <div className="ain-forecast-task-mode"><strong>当前任务：预测风险研判</strong>
       <div className="ain-forecast-task-actions">
-        <button type="button" className="ain-button" onClick={onOpenForecast} disabled={forecastDisabled || query.pending || !onOpenForecast}
+        <button type="button" className="ain-button" onClick={onOpenForecast} disabled={forecastDisabled || forecastPending || query.pending || !onOpenForecast}
           title={`调整预测范围${forecastResultTime ? `；最近预测基准：${forecastResultTime}（北京时间）` : ""}`}>调整预测范围</button>
         <button type="button" className="ain-button" onClick={() => { setDraft(''); setSendNotice(''); onLeaveForecast?.(); }} disabled={!onLeaveForecast}>切换到现存分析</button>
       </div>

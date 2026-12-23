@@ -41,8 +41,10 @@ export interface ForecastSummary {
   error: string;
 }
 
-export default function useForecastPreview({ clock, config, readClock }: {
+export default function useForecastPreview({ clock, config, readClock, summaryEnabled = true }: {
   clock: ReplayState; config: ReplayConfig; readClock: () => ReplayState;
+  /** 预测研判交接后不再后台刷新同一预测快照，避免覆盖正在研判的预测上下文。 */
+  summaryEnabled?: boolean;
 }) {
   const [state, setState] = useState<State>(initial);
   const [follow, setFollow] = useState(true);
@@ -56,6 +58,13 @@ export default function useForecastPreview({ clock, config, readClock }: {
   const summarySerial = useRef(0), summaryAbort = useRef<AbortController | null>(null), summarySlot = useRef(-1);
   // 进行中标记：播放很快时避免"下一个分钟立刻中断上一个请求"导致永远 loading
   const summaryInFlight = useRef(false);
+  useEffect(() => {
+    if (summaryEnabled) return;
+    summarySerial.current++;
+    summaryAbort.current?.abort();
+    summaryAbort.current = null;
+    summaryInFlight.current = false;
+  }, [summaryEnabled]);
   const close = useCallback(() => {
     serial.current++; controller.current?.abort(); controller.current = null; sessionRef.current = null;
     setState(previous => ({ ...previous, session: null, result: null, pending: false, error: '' }));
@@ -146,7 +155,7 @@ export default function useForecastPreview({ clock, config, readClock }: {
     // 现在：固定时刻也检查一次（时间不前进 → 同一 slot 只发一次请求），保证入口与弹窗同基准。
     const liveRun = !clock.locked && clock.viewMode === 'live' && clock.playing && follow && !visible;
     const frozenRun = (clock.locked || clock.viewMode === 'analysis') && !visible;
-    const canRun = clock.ready && (liveRun || frozenRun);
+    const canRun = clock.ready && summaryEnabled && (liveRun || frozenRun);
     if (!canRun) { summarySlot.current = -1; return; }
     const currentSlot = Math.floor(clock.currentMs / summaryStepMs);
     if (currentSlot === summarySlot.current) return;
@@ -186,7 +195,7 @@ export default function useForecastPreview({ clock, config, readClock }: {
         error: conflict ? '预测范围与请求不一致（可能无数据或基准时刻已变）'
           : (reason instanceof Error ? reason.message : '预测检查失败') });
     });
-  }, [clock, config, follow, visible, summaryKey]);
+  }, [clock, config, follow, visible, summaryKey, summaryEnabled]);
 
   const setHorizonMinutes = useCallback((minutes: number) => {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > FORECAST_LIMITS.maxHorizonMinutes) return;
