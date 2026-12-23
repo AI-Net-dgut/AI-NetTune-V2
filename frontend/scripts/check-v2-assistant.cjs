@@ -1175,6 +1175,35 @@ function makeApi(fetchImpl) {
   assert.match(multiPlanMarkup, /aria-pressed="true"/);
   assert.doesNotMatch(multiPlanMarkup, /发射功率：33 dBm → 36 dBm/);
 
+  const enumPlanResponse = contract.parseV2Response({
+    code: 0,
+    message: '分析完成',
+    data: {
+      ...successData,
+      plans: [{
+        id: 'plan-capacity',
+        name: '新增载波扩容',
+        target_ap: 'AP-01',
+        parameters: [{ name: '扩容载波', current: 'none', suggested: 'one_carrier', unit: '' }],
+        effects: [{ metric: '吞吐量', before: 33.02, after: 44.91, unit: 'Mbps', delta: 11.89 }],
+      }],
+      plan_absent_reason: '',
+    },
+  }, 200);
+  const enumPlanMarkup = renderToStaticMarkup(React.createElement(V2Plan, {
+    view: {
+      pending: false,
+      error: '',
+      result: enumPlanResponse,
+      question: '分析 AP-01',
+      window: null,
+      requestId: 10,
+    },
+    onSwitchToV1: () => {},
+  }));
+  assert.match(enumPlanMarkup, /扩容载波：不扩容 → 新增 1 个载波/);
+  assert.doesNotMatch(enumPlanMarkup, /one_carrier|：none/);
+
   const historyResponse = {
     ...presentationResponse,
     data: {
