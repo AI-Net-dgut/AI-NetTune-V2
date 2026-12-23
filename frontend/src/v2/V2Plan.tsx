@@ -5,6 +5,14 @@ import { digestAnswer } from "./presentation";
 import { ReplyText } from "../chat/AnalysisNarrative";
 import "./V2Result.css";
 
+// 后端候选方案参数保存的是枚举值，页面只展示用户可读标签。
+// 对应 plan_model.py 中 capacity 参数的选项文案。
+const PARAMETER_ENUM_LABELS: Record<string, string> = {
+  none: "不扩容",
+  one_carrier: "新增 1 个载波",
+};
+const parameterValue = (value: string) => PARAMETER_ENUM_LABELS[value] ?? value;
+
 function SwitchToStandard({ onSwitchToV1 }: { onSwitchToV1?: () => void }) {
   if (!onSwitchToV1) return null;
   return (
@@ -82,9 +90,9 @@ function PlanCandidates({ plans, forecast }: { plans: V2PlanCandidate[]; forecas
                 <ul className="ain-v2-plan-list">
                   {selected.parameters.map((parameter, index) => (
                     <li key={index}>
-                      {parameter.name}：{parameter.current || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
+                      {parameter.name}：{parameterValue(parameter.current) || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
                       {" → "}
-                      {parameter.suggested || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
+                      {parameterValue(parameter.suggested) || "—"}{parameter.unit ? ` ${parameter.unit}` : ""}
                     </li>
                   ))}
                 </ul>
