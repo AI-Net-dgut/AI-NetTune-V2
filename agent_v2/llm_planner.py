@@ -4,7 +4,7 @@
 import json
 from typing import Any
 
-from .simulation_claims import planner_simulations
+from .simulation_claims import planner_simulations, _ranking
 from llm_agent import call_llm_chat, parse_unified_response
 
 
@@ -98,6 +98,8 @@ SYSTEM_PROMPT = """
 35. 频谱总体统计使用“功率均值 … dBm，占用率均值 …%，共 … 条频谱采样，覆盖 … 个频段”。
     单频段均值另起一句，先写 band 编号再写指标。拓扑用“… 个 AP、… 个 UE、… 个节点、… 条连接”。
     热力图用“… 个网格，RSRP 均值 … dBm，最低 … dBm，最高 … dBm，中位数 … dBm”。
+    网格总数只取 value_stats.grid_count。仅当用户询问弱覆盖数量且 summary.weak_grid_count 有效时，
+    另起一句写“弱覆盖网格为 N 个 E编号。”不能将其作为网格总数，也不要自行计算比例。
     只写已取得的字段。每句都引用本句证据。窗口对比的差异请写成“吞吐量均值差 … Mbps，变化率 …%”，
     按 comparison 对应项照录正负号、单位与精度，不得自行计算。变化率缺失时说明不可计算。
 
@@ -152,6 +154,17 @@ def create_llm_planner():
         }
 
 
+        # 仅提醒单对象方案任务，保留全部原始数据及多 AP 对比能力。
+        import re
+        question = request_data["user_request"].split("\n仅分析页面选定", 1)[0]
+        targets = set(re.findall(r"(?<![a-zA-Z0-9])AP-\d{2,3}(?!\d)", question.upper()))
+        sim_ids = [item.get("evidence_id") for item in payload.get("evidence", [])
+                   for ap, ranks in [_ranking(item)] if ap in targets and ranks]
+        if (len(targets) == len(sim_ids) == 1 and sim_ids[0]
+                and not re.search(r"其他|其它|全网|整网|多\s*AP|邻区|各\s*AP|横向", question, re.I)):
+            request_data["context"] = {**request_data["context"], "plan_answer_scope": {
+                "target_ap": next(iter(targets)), "simulation_line": f"[仿真对比 {sim_ids[0]}]",
+                "instruction": "只报告目标接入点，省略其他 AP 的数值。实测值与仿真分句；仿真数值由程序填写，最后独立一行照抄 simulation_line。"}}
         correction = request_data["context"].get("answer_correction")
         if correction and correction.get("kind") == "simulation_format":
             # 不把内部核对明细再次提供给模型，避免在正文复述仿真端点。

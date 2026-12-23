@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from .hypothesis_claims import validate_claims
 
 
 EVIDENCE_ID_PATTERN = re.compile(
@@ -109,6 +110,9 @@ class AnswerValidator:
             violations.append(
                 "存在成功工具证据，但最终回答没有引用证据编号"
             )
+
+        if not violations:
+            violations.extend(validate_claims(answer, evidence_map, EVIDENCE_ID_PATTERN))
 
         return {
             "ok": not violations,

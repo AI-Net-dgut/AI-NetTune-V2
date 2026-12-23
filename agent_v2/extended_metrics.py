@@ -18,6 +18,12 @@ _COUNT_KEYS = {
     "连接": ("get_topology", "detail.link_count", "条"),
     "网格": ("get_heatmap", "value_stats.grid_count", "个"),
 }
+# 先识别明确的子集计数，避免其数字被通用网格总数规则重复消费。
+_WEAK_COUNTS = tuple(re.compile(x) for x in (
+    r"弱覆盖(?:的)?\s*网格(?:数量|总数|数)?\s*(?:总计|共有|共计|为|有|共|[:：=])?\s*" + _NUM + r"\s*(?P<u>个|条|台)?(?![\d.％%])",
+    r"弱覆盖(?:区域)?\s*(?:共有|共计|为|有|共|[:：=])?\s*" + _NUM + r"\s*(?P<u>个|条)\s*网格",
+    r"(?<![\d.\-])" + _NUM + r"\s*(?P<u>个|条)\s*(?:弱覆盖(?:的)?\s*网格|网格\s*(?:为|属于|判为|被判为|存在|出现|是)\s*弱覆盖)",
+))
 _LABEL = r"(?P<label>频谱采样|频段|AP|UE|关联用户|节点|连接|网格)(?![A-Za-z0-9_-])"
 _COUNT = re.compile(r"(?<![\d.\-])" + _NUM + r"\s*(?P<u>个|条|台|名)\s*" + _LABEL, re.I)
 _LABEL_COUNT = re.compile(_LABEL + r"\s*(?:数量|总数|数)?\s*(?:总计|共有|共计|为|有|共|[:：=])\s*" + _NUM
@@ -97,6 +103,14 @@ def _source(row, tool, path, ap, band, label, unit):
                 return None, path
         else:
             return None, path
+    if path == "summary.weak_grid_count":
+        weak = _get(d, path)
+        total = _get(d, "value_stats.grid_count")
+        sampled = _get(d, "summary.sampled_grid_count")
+        if (d.get("metric") != "rsrp" or d.get("unit") != "dBm"
+                or not all(type(v) is int for v in (weak, total, sampled))
+                or not (0 <= weak <= total == sampled and total > 0)):
+            return None, path
     if path == "value_stats.grid_count" and _get(d,path) is None:
         path = "grid_count"
     return _get(d,path), path
@@ -159,6 +173,11 @@ def extra_checks(sentence, refs, records):
             bad=len(bands)>1)
 
     seen = set()
+    for pattern in _WEAK_COUNTS:
+        for m in pattern.finditer(sentence):
+            if m.span("n") not in seen:
+                seen.add(m.span("n"))
+                add(m, "get_heatmap", "summary.weak_grid_count", "弱覆盖网格", "个", "count")
     for pattern in (_COUNT, _LABEL_COUNT):
         for m in pattern.finditer(sentence):
             if m.span("n") in seen:
