@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any
 from .hypothesis_claims import validate_claims
+from .case_claims import case_claim_errors
+from .hypothesis_refs import citation_text
 
 
 EVIDENCE_ID_PATTERN = re.compile(
@@ -75,7 +77,7 @@ class AnswerValidator:
         # 提取回答中引用的编号。
         cited = sorted({
             item.upper()
-            for item in EVIDENCE_ID_PATTERN.findall(answer)
+            for item in EVIDENCE_ID_PATTERN.findall(citation_text(answer, evidence_map.values()))
         })
 
         valid_evidence: list[str] = []
@@ -112,6 +114,7 @@ class AnswerValidator:
             )
 
         if not violations:
+            violations.extend(case_claim_errors(answer, evidence_map, EVIDENCE_ID_PATTERN))
             violations.extend(validate_claims(answer, evidence_map, EVIDENCE_ID_PATTERN))
 
         return {

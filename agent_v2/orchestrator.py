@@ -168,6 +168,17 @@ class DynamicOrchestrator:
                     return build_response("error", error="答案校验器返回格式异常")
                 # 末步也可删除孤立的错误元数据句。只做一次完整复核，不消耗额外工具或模型调用。
                 if self.retry_once and correction is None and not check["ok"]:
+                    from .hypothesis_refs import review_line
+                    repaired = review_line(answer, evidence, check)
+                    if repaired:
+                        revised = validate_final(repaired, evidence, AnswerValidator())
+                        revised = validate_window(revised, repaired, evidence, user_request, context)
+                        if (revised.get("ok") and revised.get("window", {}).get("status") == "passed"
+                                and set(revised["valid_evidence"]) == set(check["valid_evidence"])):
+                            first_failure = check
+                            correction = {"kind": "hypothesis_citation"}
+                            revised["revision_kind"] = "hypothesis_citation"
+                            return build_response("success", answer=repaired, answer_validation=revised)
                     cleaned = remove_unasked_range(answer, user_request, check)
                     if cleaned:
                         checked = validate_final(cleaned, evidence, AnswerValidator())
