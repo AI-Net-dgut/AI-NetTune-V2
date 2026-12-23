@@ -71,8 +71,11 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const query = useNetworkQuery();
   const v2 = useV2Analysis();
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("v1");
-  const forecast = useForecastPreview({ clock, config, readClock });
   const [forecastTransfer, setForecastTransfer] = useState<{ key: string; handoff: ForecastHandoff; revision: number } | null>(null);
+  // 预测研判交接后主时钟已固定在基准时刻，后台摘要不再重复请求同一快照，
+  // 避免预测明细核查较慢时被同 ID 的新预览替换，导致 40903“预测快照已变化”。
+  const forecastReviewActive = forecastTransfer?.key === contextKey;
+  const forecast = useForecastPreview({ clock, config, readClock, summaryEnabled: !forecastReviewActive });
   const forecastReviewSequence = useRef(0);
   const [forecastActivity, setForecastActivity] = useState({ key: '', pending: true, failed: false });
   const reportForecastStatus = useCallback((key: string, pending: boolean, failed = false) =>
@@ -419,15 +422,17 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     : forecastSummary.status === "error" ? 0
       : (forecastNoticeResult?.status === "ready" ? forecastNoticeResult.alerts.length : 0);
   const forecastEntryTime = forecastSummary.baseTime || forecastNoticeResult?.baseTime;
-  const forecastEntryDisabled = clock.viewMode === "history" || source.status !== "ready" || clock.locked
-    || query.pending || v2.pending || loading || (source.status === "ready" && !windowLoaded && !windowError);
-  const forecastEntryTitle = clock.viewMode === "history" ? "历史回顾期间不提供未来预测"
-    : source.status !== "ready" || clock.locked ? "当前暂不能查看未来预测"
-      : `查看频谱态势、未来风险及相关指标${forecastEntryTime ? `；最近预测基准：${forecastEntryTime}（北京时间），打开后更新` : "；尚未查询预测"}`;
   const forecastReviewKey = transferred ? `${contextKey}|${forecastTransfer!.revision}` : '';
   const forecastPending = Boolean(transferred && (forecastActivity.key !== forecastReviewKey || forecastActivity.pending));
   const forecastFailed = Boolean(transferred && forecastActivity.key === forecastReviewKey
     && !forecastActivity.pending && forecastActivity.failed);
+  const forecastEntryDisabled = clock.viewMode === "history" || source.status !== "ready" || clock.locked
+    || forecastPending || query.pending || v2.pending || loading
+    || (source.status === "ready" && !windowLoaded && !windowError);
+  const forecastEntryTitle = clock.viewMode === "history" ? "历史回顾期间不提供未来预测"
+    : forecastPending ? "正在研判预测风险，请稍候"
+    : source.status !== "ready" || clock.locked ? "当前暂不能查看未来预测"
+      : `查看频谱态势、未来风险及相关指标${forecastEntryTime ? `；最近预测基准：${forecastEntryTime}（北京时间），打开后更新` : "；尚未查询预测"}`;
 
   function askForecast(message: string): string {
     if (!transferred || forecastPending || source.status !== 'ready') return '预测研判尚未就绪，请稍后重试。';
