@@ -622,6 +622,45 @@ def test_forecast_plan_ids_are_bound_to_round():
             assert r.get("code") == 0, (plan["id"], r.get("message"))
 
 
+def test_forecast_plan_ids_reproducible_and_window_isolated():
+    """同一预测快照/风险/配置/关注窗口下方案 ID 必须可复现；关注窗口变化必须隔离。"""
+    from datetime import datetime, timedelta
+
+    base, hs, he = "2026-01-02 14:12:00", "2026-01-02 13:12:00", "2026-01-02 14:12:00"
+    prev = _data(main.forecast_preview(main.ForecastPreviewRequest(
+        scenario=SCENARIO, baseTime=base,
+        history=main._TimeRange(start=hs, end=he), horizonMinutes=120)))
+    assert prev["alerts"], "前提失效：该样例应命中风险"
+    alert = prev["alerts"][0]
+
+    def ask(tw=None, alert_id=None):
+        return _data(main.forecast_plans(main.ForecastPlanRequest(
+            forecastId=prev["id"], scenario=SCENARIO, baseTime=base,
+            history=main._TimeRange(start=hs, end=he),
+            forecast=main._TimeRange(start=prev["forecast"]["start"], end=prev["forecast"]["end"]),
+            alertId=alert_id,
+            targetWindow=(main._TimeRange(start=tw[0], end=tw[1]) if tw else None))))
+
+    first = ask()
+    again = ask()
+    assert first["plans"] and again["plans"]
+    assert [p["id"] for p in first["plans"]] == [p["id"] for p in again["plans"]]
+    assert [p["simulation"]["id"] for p in first["plans"]] == [p["simulation"]["id"] for p in again["plans"]]
+    assert len({p["id"] for p in first["plans"]}) == len(first["plans"])
+
+    # 同一预测快照下，关注窗口不同 → 方案 ID 必须不同，避免缓存与 basis.targetWindow 相互覆盖
+    tw_start = max(prev["forecast"]["start"], alert["start"])
+    max_end = min(prev["forecast"]["end"], alert["end"])
+    start_dt = datetime.strptime(tw_start, "%Y-%m-%d %H:%M:%S")
+    end_dt = datetime.strptime(max_end, "%Y-%m-%d %H:%M:%S")
+    assert end_dt > start_dt, (tw_start, max_end)
+    tw_end = min(end_dt, start_dt + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+    scoped = ask(tw=(tw_start, tw_end), alert_id=alert["id"])
+    assert scoped["plans"]
+    assert {p["id"] for p in scoped["plans"]}.isdisjoint({p["id"] for p in first["plans"]})
+    assert {p["baseId"] for p in scoped["plans"]} & {p["baseId"] for p in first["plans"]}
+
+
 def test_crossing_runs_are_split_at_recovery_gaps():
     """越阈分钟必须按连续段拆分，中间恢复的间隙不能并进同一条风险（10-30 清单第 6 点）。
 

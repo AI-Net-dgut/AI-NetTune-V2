@@ -5223,16 +5223,26 @@ def forecast_plans(req: ForecastPlanRequest):
         "targetWindow": ({"start": req.targetWindow.start, "end": req.targetWindow.end}
                          if req.targetWindow is not None else None),
     }
-    # 方案 ID 必须绑定"这一轮预测"（10-30 清单第 4 点）：
-    # plan_model 生成的是确定性 ID（PLAN-<AP>-<模板>-<序号>），同一个 AP 的两轮预测
-    # 会得到完全相同的 ID，_PLAN_CACHE 被后一轮覆盖 —— 第一轮再仿真会撞上
-    # 窗口/AP 绑定校验（40002），或更糟：拿第二轮的依据评估第一轮。
-    # 完整 md5（32 位）：与预测标识一致，不做截断（截断后仍可构造碰撞）。
-    _round_tag = hashlib.md5(
-        f"{req.forecastId}|{alert.get('id')}".encode("utf-8")).hexdigest()
+    # 方案 ID 必须绑定"这一轮预测"且可复现：
+    # 同一预测快照 + 同一风险 + 同一关注窗口 + 同一配置版本 → 同一 ID；
+    # 不同快照、不同风险、不同关注窗口或不同配置版本 → 不同 ID（隔离缓存与仿真基线）。
+    # 不使用 plan_model 里的 uuid：它会让相同快照的重复请求生成不同 plan.id，重复写入 _PLAN_CACHE。
+    _plan_window = req.targetWindow or req.forecast
+    _round_tag = hashlib.md5("|".join((
+        "v2-forecast-plan-v1",
+        str(req.forecastId),
+        str(req.scenario),
+        str(alert.get("id") or ""),
+        str(_plan_window.start),
+        str(_plan_window.end),
+        str(basis_window["start"]),
+        str(basis_window["end"]),
+        str(sim_config.revision()),
+    )).encode("utf-8")).hexdigest()
     for p in plans:
-        p["baseId"] = p.get("templateId", p["id"])                      # 保留模板原始 ID，便于对照/排查
-        p["id"] = f'{p["id"]}@{_round_tag}'
+        base_id = str(p.get("templateId") or p.get("baseId") or p.get("id") or "")
+        p["baseId"] = base_id                                       # 保留模板原始 ID，便于对照/排查
+        p["id"] = f'{base_id}@{_round_tag}'
         # 内嵌仿真 ID 跟随新方案 ID：否则同一方案会出现两个仿真 ID
         # （初始 SIM-<baseId>、重算 SIM-<baseId>@tag），独立审计 P3。
         if isinstance(p.get("simulation"), dict):
