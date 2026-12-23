@@ -127,6 +127,30 @@ class ForecastSummaryTests(unittest.TestCase):
         self.assertEqual(power["predicted"][0]["time"], "2026-01-02 12:04:00")
         self.assertEqual(power["predicted"][-1]["time"], "2026-01-02 12:07:00")
 
+    def test_summary_stats_use_full_frames_not_downsampled(self):
+        """预测统计量必须按全帧计算，max_points 只影响图表展示序列。"""
+        preview = _preview(with_alerts=False)
+        power_spec = next(s for s in preview["spectra"] if s["metric"] == "power")
+        # max_points=3 会采样索引 0,2,3，故意把被跳过的第 1 帧设为唯一越阈低谷。
+        for frame, value in zip(power_spec["predicted"], [-90.0, -130.0, -90.0, -90.0]):
+            frame["values"] = [value] * 5
+        summary = forecast_model.build_forecast_summary(preview, max_points=3)
+        power = next(s for s in summary["series"] if s["source"] == "spectrum:power")
+        self.assertEqual(len(power["predicted"]), 3)
+        self.assertEqual(power["predicted"][0]["value"], -90.0)
+        power_metric = next(m for m in summary["metrics"] if m["key"] == "spectrum_power")
+        self.assertEqual(power_metric["predicted_mean"], -100.0)
+        self.assertEqual(power_metric["predicted_min"], -130.0)
+        self.assertEqual(power_metric["predicted_max"], -90.0)
+        self.assertEqual(power_metric["predicted_peak_breach_ratio"], 1.0)
+
+        impact = next(s for s in summary["series"] if s["source"] == "impact")
+        self.assertEqual(len(impact["predicted"]), 3)
+        impact_metric = next(m for m in summary["metrics"] if m["key"] == "sinr")
+        self.assertEqual(impact_metric["predicted_mean"], 15.5)
+        self.assertEqual(impact_metric["predicted_min"], 15.0)
+        self.assertEqual(impact_metric["predicted_max"], 16.0)
+
     def test_summary_insufficient(self):
         summary = forecast_model.build_forecast_summary({
             "id": "forecast-empty", "scenario": "campus", "status": "insufficient_data",

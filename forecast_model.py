@@ -475,13 +475,16 @@ def _spectrum_points(spectrum: dict, metric: str, band_count: int, max_points: i
                 "value": mean,
                 "breach_ratio": breach_ratio,
             })
-        return _downsample(points, max_points)
+        return points
 
-    history = aggregate(spectrum.get("history"))
-    predicted = aggregate(spectrum.get("predicted"))
-    hist_values = [p["value"] for p in history if p["value"] is not None]
-    pred_values = [p["value"] for p in predicted if p["value"] is not None]
-    pred_ratios = [p["breach_ratio"] for p in predicted if p["breach_ratio"] is not None]
+    # 统计量基于完整帧序列计算；max_points 只限制返回给图表展示的点数。
+    history_all = aggregate(spectrum.get("history"))
+    predicted_all = aggregate(spectrum.get("predicted"))
+    hist_values = [p["value"] for p in history_all if p["value"] is not None]
+    pred_values = [p["value"] for p in predicted_all if p["value"] is not None]
+    pred_ratios = [p["breach_ratio"] for p in predicted_all if p["breach_ratio"] is not None]
+    history = _downsample(history_all, max_points)
+    predicted = _downsample(predicted_all, max_points)
     return {
         "history": history,
         "predicted": predicted,
@@ -512,10 +515,12 @@ def _impact_points(impact: dict, max_points: int) -> dict:
             "lower": _round_opt(point.get("lower")),
             "upper": _round_opt(point.get("upper")),
         })
-    history = _downsample(history, max_points)
-    predicted = _downsample(predicted, max_points)
-    hist_values = [p["value"] for p in history if p["value"] is not None]
-    pred_values = [p["value"] for p in predicted if p["value"] is not None]
+    history_all = history
+    predicted_all = predicted
+    hist_values = [p["value"] for p in history_all if p["value"] is not None]
+    pred_values = [p["value"] for p in predicted_all if p["value"] is not None]
+    history = _downsample(history_all, max_points)
+    predicted = _downsample(predicted_all, max_points)
     return {
         "history": history,
         "predicted": predicted,
