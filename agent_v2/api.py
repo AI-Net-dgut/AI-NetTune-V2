@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .response_view import response_view
+from .case_claims import add_case_notice
 from .availability import insufficient_response
 from .presentation import build_presentation_payload, build_readable_evidence
 from .simulation_claims import expand_comparisons
@@ -115,6 +116,16 @@ def analyze(req, registry, planner):
     context = dict(scenario=req.scenario, win_start=req.window_start, win_end=req.window_end)
 
     def scoped(payload):
+        if any(e["tool_name"] == "retrieve_cases" for e in payload["evidence"]):
+            payload["user_request"] += (
+                "\n历史案例仅供参考，审核通过不等于现场证实。未决假设只能说明还需核实什么。"
+                "无匹配时只说明未检索到已审核案例。当前判断须另句引用本次证据。")
+        for row in payload["evidence"]:
+            if (row["tool_name"] == "retrieve_cases" and row["status"] == "success"
+                    and isinstance(row.get("data"), dict) and row["data"].get("cases") == []):
+                payload["user_request"] += (
+                    f"\n若引用该空结果，必须单独成句，原样写：未检索到已审核案例 {row['evidence_id']} 。"
+                    "不得补写历史事件或把空结果解释为当前正常。其余检验结论另句引用。")
         decision = planner(payload)
         if isinstance(decision, dict) and decision.get("type") == "tool_call":
             args = decision.get("arguments", {})
@@ -123,6 +134,9 @@ def analyze(req, registry, planner):
                 # 仅对工具声明的参数应用页面约束。模型自行传入的未知字段仍由执行器拒绝。
                 accepted = {p.name for p in registry.get_spec(name).parameters}
                 scope = {key: value for key, value in context.items() if key in accepted}
+                if name == "retrieve_cases" and "review_status" in accepted:
+                    # 普通研判先过滤审核状态，再排序与截取。管理查询保持原样。
+                    scope["review_status"] = "approved"
                 decision = {**decision, "arguments": {**args, **scope}}
         if isinstance(decision, dict) and decision.get("type") == "final" and isinstance(decision.get("answer"), str):
             decision = {**decision, "answer": expand_comparisons(decision["answer"],payload["evidence"])}
@@ -179,6 +193,7 @@ def analyze(req, registry, planner):
             "versions": collect_version_info(), **_public_trace(result)}
     if ok:
         _attach_presentation(data, result, req)
+        add_case_notice(data, result)
     return {"code": 0 if ok else (40901 if status == "validation_failed" else 40902),
             "message": msg, "data": data}
 
@@ -191,5 +206,20 @@ def chat_v2(req: AnalysisRequest):
         return JSONResponse(status_code=503, content={
             "code": 50301, "message": "模型服务未启用或未配置密钥", "data": None})
     from .llm_planner import create_llm_planner
-    result = analyze(req, create_default_registry(), create_llm_planner())
+    from .stat_review import plan, display
+    from .current_goals import plan as goal_plan, display as goal_display
+    registry = create_default_registry()
+    goals = goal_plan(req,registry,llm_agent.call_llm_chat)
+    if goals:
+        planner,state = goals
+        result = analyze(req,registry,planner)
+        goal_display(result,req,state,llm_agent.call_llm_chat)
+        return response_view(result,include_debug=req.include_debug)
+    stats = plan(req, registry)
+    if stats:
+        local, planner, state = stats
+        result = analyze(req, local, planner)
+        display(result, state)
+    else:
+        result = analyze(req, registry, create_llm_planner())
     return response_view(result, include_debug=req.include_debug)

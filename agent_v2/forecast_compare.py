@@ -130,7 +130,7 @@ def fmt(n):
     return s.rstrip("0").rstrip(".") if "." in s else s
 
 
-def compare(question,data,original,plans):
+def compare(question,data,original,plans,call=None):
     """返回用户可读说明与调试信息，排名不改变原方案顺序或 ID。"""
     requested=bool(re.search(r"方案|对策|推荐|怎么处理|如何优化|怎么优化|怎么调整",question))
     compact = re.sub(r"\s+", "", question)
@@ -146,6 +146,8 @@ def compare(question,data,original,plans):
     if decline and (not compare_only or "推荐" not in decline.group()):
         return "", {"status": "declined"}
     requested = requested or compare_only
+    if requested and re.search(negative + r"(?:给我|给出|做|进行)?(?:推荐|排名|排序|指定首选)",compact):
+        compare_only=True
     if not plans and not original:
         if not requested:
             return "",{"status":"not_requested"}
@@ -177,7 +179,20 @@ def compare(question,data,original,plans):
     def benefit(i):
         return change(i,goal)*GOALS[goal][2]
     order=list(range(len(plans)))
-    if goal:
+    from .forecast_constraints import evaluate
+    from .goal_interpretation import interpret, explain
+    spec, trace=interpret(question,GOALS,ap,call) if not compare_only else (None,{})
+    if spec is not None:
+        result, notes=evaluate(spec,plans,raw,metrics,GOALS)
+        info.update(result)
+        info["goal"]=goal=next(iter(spec.get("goal_metric",[])),None)
+        extra, explanation=explain(info,call)
+        info["goal_interpretation"]=trace
+        info["explanation"]=explanation
+        if extra: notes.append(extra)
+        info["constraint_notes"]=notes
+        lines.extend(notes)
+    elif goal:
         order.sort(key=benefit,reverse=True)
         info["ranking"]=[plans[i]["id"] for i in order]
         if len(order)<2:
@@ -199,7 +214,7 @@ def compare(question,data,original,plans):
         params="、".join(_parameter_text(r, q) for r, q in
                         zip(raw[plan["id"]]["parameters"], plan["parameters"], strict=True))
         details=[]
-        for label in dict.fromkeys([goal,"RSRP","吞吐量"]):
+        for label in dict.fromkeys([goal,*info.get("goal_metric",[]),"RSRP","吞吐量"]):
             if not label:
                 continue
             key,unit,_,_=GOALS[label]
@@ -216,13 +231,17 @@ def compare(question,data,original,plans):
     return "\n".join(lines),info
 
 
-def attach(view,plans,question,data,original):
-    text,info=compare(question,data,original,plans)
+def attach(view,plans,question,data,original,call=None):
+    text,info=compare(question,data,original,plans,call)
     if info["status"]=="declined" or info.get("compare_only"):
         view["recommendations"]=[]
     elif info["status"]=="invalid":
         view["recommendations"]=[]
         view["limitations"]=list(view.get("limitations") or [])+[text]
+    elif "constraint_notes" in info:
+        view["limitations"]=list(view.get("limitations") or [])+info["constraint_notes"]
+        selected=[p for p in plans if p["id"]==info["recommended_id"]]
+        view["recommendations"]=build_recommendations(selected)
     elif info["status"]=="compared" and info["recommended_id"]:
         cards=build_recommendations(plans)
         for card in cards:

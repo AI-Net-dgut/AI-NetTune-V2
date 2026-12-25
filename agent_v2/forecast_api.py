@@ -183,7 +183,7 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
     else:
         answer += " " + "".join(lines[i] for i in ids)
         answer += " 风险等级不代表发生概率，预测结果并非未来实测。"
-        extra, comparison = attach(view, plans, req.message, d, originals)
+        extra, comparison = attach(view, plans, req.message, d, originals, call)
         if comparison["status"] in ("invalid", "declined"):
             plans = []
             bundle["plan_absent_reason"] = extra or "按本次提问要求不展示候选方案。"
@@ -193,6 +193,8 @@ def analyze_forecast(req, backend, summarize, call=None, present=build_presentat
         elif plans:
             answer += f" 共 {len(plans)} 个候选方案，效果按历史基线仿真估算。"
     review = investigate(req, [] if insufficient else d["risk"]["alerts"], hist, call)
+    from .forecast_goal_impact import attach_impacts
+    attach_impacts(backend,originals,d,comparison,review)
     if backend._FORECAST_CACHE.get(p["id"]) is not p:
         return error(409, 40903, "预测快照已变化，请重新预览")
     if review["notes"]:

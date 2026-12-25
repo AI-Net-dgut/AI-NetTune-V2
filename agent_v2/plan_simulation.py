@@ -94,6 +94,7 @@ def simulate_plan_candidates(
     import main as _main
     import plan_model
     import simulation_engine
+    from .user_impact import classify_user_impact
 
     if scenario not in getattr(_main, "VALID_SCENARIOS", ("校园", "商场", "体育馆")):
         raise ValueError(f"scenario 仅支持 {'/'.join(_main.VALID_SCENARIOS)}")
@@ -239,6 +240,9 @@ def simulate_plan_candidates(
             "effects": {"rsrp_db": round(d_rsrp, 3), "prb_usage_pp": round(d_prb, 3)},
             "before": before,
             "after": after,
+            "user_impact": {k: v for k, v in classify_user_impact(rows, adjusted).items()
+                            if k in ("criteria_version", "min_samples", "thresholds", "counts",
+                                     "benefited_ues", "degraded_ues", "unknown_ues", "unchanged_ues")},
             "before_weak_ratio": before_weak,
             "after_weak_ratio": after_weak,
             "deltas": deltas,

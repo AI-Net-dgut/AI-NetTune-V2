@@ -124,6 +124,9 @@ def _same_ap_precision(values, ids, ap, number):
 
 
 def check_metrics(answer, evidence):
+    if evidence and all(isinstance(r.get("data"), dict) and r["data"].get("stat_observation") for r in evidence):
+        from .stat_review import checked
+        return checked(answer, evidence)
     facts = _kpi_facts(evidence)
     records = {e["evidence_id"]: e for e in evidence if e.get("evidence_id")}
     all_ids = set(_REF.findall(answer))
