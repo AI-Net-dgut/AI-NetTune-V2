@@ -82,6 +82,33 @@ def _score(before_weak: float | None, after_weak: float | None,
     return benefit_score, risk_score, components
 
 
+def _candidate_title(plan_model, ap, candidate_id, name, params, baseline, changed):
+    """以真实配置变化命名；仅允许完全匹配的注册模板保留既有名称。"""
+    base = {"tilt": baseline["tilt"], "power": baseline["tx_power"]}
+    for kind in ("覆盖故障", "网络拥塞", "边缘弱用户"):
+        for t in plan_model._templates(ap, kind, base):
+            if candidate_id != t["slug"] or name != t["name"]:
+                continue
+            expected = {x["id"]: x["suggestedValue"] for x in t["parameters"]}
+            current = {x["id"]: x["currentValue"] for x in t["parameters"]}
+            if params == expected and all(baseline.get(k) == v for k, v in current.items()):
+                return name
+    labels = {"tilt": ("天线下倾角", "°"), "tx_power": ("发射功率", "dBm"),
+              "beam_gain": ("波束增益", "dB"), "offload_pct": ("分流比例", "%")}
+    carrier = {"none": 0, "one_carrier": 1, "two_carriers": 2}
+    parts = []
+    for key, delta in changed.items():
+        a, b = delta["from"], delta["to"]
+        if key == "capacity":
+            direction = "新增" if carrier[b] > carrier[a] else "减少"
+            parts.append(f"{direction}载波（{carrier[a]}→{carrier[b]}）")
+        elif key in labels:
+            label, unit = labels[key]
+            direction = "提高" if b > a else "降低"
+            parts.append(f"{direction}{label}（{a:g}→{b:g} {unit}）")
+    return " + ".join(parts) if parts else "维持基线配置（无参数变化）"
+
+
 def simulate_plan_candidates(
     scenario: str,
     ap_id: str,
@@ -233,7 +260,7 @@ def simulate_plan_candidates(
         }
         accepted.append({
             "candidate_id": candidate_id,
-            "name": name,
+            "name": _candidate_title(plan_model, ap_norm, candidate_id, name, validated, base_state, changed),
             "status": "valid",
             "parameters": validated,
             "changed_parameters": changed,

@@ -167,7 +167,7 @@ SIM_PARAMETERS_SCHEMA: dict[str, Any] = {
         "tilt": {"type": "number", "minimum": 0, "maximum": 15,
                  "description": "天线下倾角，单位度；步长 0.5，8 -> 5 表示下调 3 度"},
         "tx_power": {"type": "number", "minimum": 10, "maximum": 46,
-                     "description": "发射功率，单位 dBm；步长 0.5"},
+                     "description": "发射功率的绝对目标值，单位 dBm；步长 0.5；默认 33 提高 3 dB 应填 36"},
         "beam_gain": {"type": "number", "minimum": -10, "maximum": 20,
                       "description": "波束增益，单位 dB；步长 0.5"},
         "capacity": {"type": "string", "enum": ["none", "one_carrier", "two_carriers"],
@@ -210,7 +210,7 @@ SIMULATE_PLAN_CANDIDATES_SCHEMA: dict[str, Any] = _schema(
             "type": "array",
             "minItems": 1,
             "maxItems": 20,
-            "description": "候选方案数组；每个候选只需给 parameters，可带 id/name",
+            "description": "候选方案数组；parameters 是绝对目标配置，可带 id/name；展示名称由实际工参变化核实",
             "items": {
                 "type": "object",
                 "properties": {

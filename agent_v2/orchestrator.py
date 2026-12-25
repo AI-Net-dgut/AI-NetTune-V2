@@ -191,7 +191,7 @@ class DynamicOrchestrator:
                             checked["revision_kind"] = "range_cleanup"
                             return build_response("success", answer=cleaned, answer_validation=checked)
                 if correction is not None:
-                    check = ensure_preserved(check, correction)
+                    check = ensure_preserved(check, correction, answer)
                 if not check["ok"]:
                     if self.retry_once and correction is None and step < self.max_steps:
                         correction = correction_request(answer, evidence, user_request, context, check)

@@ -73,6 +73,23 @@ def simulation_checks(sentence, records):
         return [], ["仿真证据不存在或未返回有效候选方案"]
     m = _PAIR.fullmatch(text)
     if not m:
+        for ref in _REF.findall(text):
+            record = records.get(ref, {})
+            _, ranks = _ranking(record)
+            if not ranks:
+                continue
+            correct = {row.get("name") for _, row in ranks.values()}
+            by_id = {row.get("candidate_id"): row for _, row in ranks.values()}
+            proposed = (record.get("arguments") or {}).get("candidates") or []
+            for i, raw in enumerate(proposed, 1):
+                if not isinstance(raw, dict):
+                    continue
+                name = raw.get("name")
+                row = by_id.get(str(raw.get("id") or f"C{i:02d}"))
+                # 只拦截明确沿用非最终名称的带引号方案陈述；不解析泛化自然语言。
+                if (row and isinstance(name, str) and name and name not in correct
+                        and any(q+name+r in text for q,r in (("「","」"),("“","”"),('"','"')))):
+                    return [], ["仿真方案名称须以实际配置变化核实后的名称为准"]
         sim = any(records.get(ref,{}).get("tool_name")==_TOOL for ref in _REF.findall(text))
         if (sim or "仿真排名第" in text) and re.search(
                 r"(?:吞吐量|RSRP|SINR|PRB|时延|丢包率)[^。；]{0,18}?[+−-]?\d+(?:\.\d+)?\s*(?:Mbps|dBm?|%|％|ms|个百分点)",text,re.I):
@@ -111,16 +128,20 @@ def planner_simulations(payload):
             evidence.append(item)
             continue
         data = item["data"]
-        view = {k:data[k] for k in ("query_ref","data_status","effective_window") if k in data}
+        view = {k:data[k] for k in ("query_ref","data_status","effective_window","baseline") if k in data}
         view["ranking"] = [{k:r[k] for k in ("rank","name","candidate_id","status",
-                           "benefit_score","risk_score","parameters") if k in r}
+                           "benefit_score","risk_score","parameters","changed_parameters") if k in r}
                            for _,r in sorted(ranks.values(), key=lambda pair:pair[1]["rank"])]
         view["comparison"] = f"仅用独立一行 [仿真对比 {ref}] 展示 {ap} 前后指标，由程序填充。"
         views[ref] = view
-        evidence.append({**item, "data":view})
+        # 原候选名称只是模型输入；给规划器的副本不再传回这些未核实名称。
+        args = {k:v for k,v in (item.get("arguments") or {}).items() if k != "candidates"}
+        evidence.append({**item, "arguments":args, "data":view})
     history = []
     for entry in payload.get("history", []):
         if isinstance(entry,dict) and entry.get("tool")==_TOOL and entry.get("evidence_id") in views:
-            entry = {**entry, "result":{**entry["result"],"data":views[entry["evidence_id"]]}}
+            args = {k:v for k,v in (entry.get("arguments") or {}).items() if k != "candidates"}
+            entry = {**entry, "arguments":args,
+                     "result":{**entry["result"],"data":views[entry["evidence_id"]]}}
         history.append(entry)
     return evidence, history
