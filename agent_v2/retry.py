@@ -323,7 +323,90 @@ def _diagnosis_count_correction(answer, evidence, check):
     }
 
 
+
+def _diagnosis_hour_correction(answer, evidence, request, check):
+    """已交付整窗均值、另混入可追溯小时组的数值：仅允许一次重写，不能当整窗放行。"""
+    report = check.get("metrics") or {}
+    errors = check.get("violations") or []
+    if (not errors or set(errors) != set(report.get("violations") or [])
+            or check.get("window", {}).get("status") != "passed"
+            or re.search(r"按小时|逐小时|每小时|小时级|小时分组|分时|分段|子窗口|\d{1,2}\s*(?:点|时)(?!间)", request)):
+        return None
+    refs = set(check.get("cited_evidence") or [])
+    items = [e for e in evidence if e.get("evidence_id") in refs]
+    diagnosis = [e for e in items if e.get("tool_name") == "fault_diagnosis"]
+    if (refs != set(check.get("valid_evidence") or []) or len(diagnosis) != 1
+            or {e.get("tool_name") for e in items} !=
+            {"fault_diagnosis", "run_registered_test", "simulate_plan_candidates"}
+            or any(e.get("status") != "success" for e in items)):
+        return None
+    row = diagnosis[0]
+    ref = row["evidence_id"]
+    data = row.get("data") or {}
+    query = data.get("query_ref") or {}
+    ap = query.get("ap_id")
+    detail = data.get("detail") or {}
+    if (not isinstance(ap, str) or not re.fullmatch(r"AP-\d{2,3}", ap)
+            or data.get("data_status") != "ok" or data.get("range_notice")
+            or query.get("user_id") or detail.get("ap_filter") != ap
+            or (row.get("arguments") or {}).get("ap_id") != ap):
+        return None
+    for item in items:
+        other = (item.get("data") or {}).get("query_ref") or {}
+        if other.get("ap_id") != ap or other.get("user_id"):
+            return None
+    hypotheses = _active_hypotheses(items, refs)
+    if (not hypotheses or {h["ap_id"] for h in hypotheses} != {ap}
+            or len(hypotheses) != sum(e["tool_name"] == "run_registered_test" for e in items)):
+        return None
+    checks = report.get("checks") or []
+    good = [m for m in checks if m.get("ok") and m.get("sources")]
+    bad = [m for m in checks if not m.get("ok")]
+    if not bad or not good:
+        return None
+    fields = {"RSRP": "rsrp_avg", "SINR": "sinr_avg", "PRB": "prb_avg", "吞吐量": "thr_avg"}
+    for m in bad:
+        name = m.get("metric")
+        if (name not in fields or m.get("unit", "").lower() != _UNITS[name].lower()
+                or m.get("ap_ids") != [ap] or m.get("references") != [ref]
+                or m.get("period") != "current_window" or m.get("stat") != "mean"
+                or not any(g.get("ap_ids") == [ap] and g.get("references") == [ref]
+                           and all(g.get(k) == m.get(k) for k in ("metric", "unit", "period", "stat"))
+                           and all(p.startswith(ref + ".detail.ap_comparison.") or
+                                   p.startswith(ref + ".detail.kpi_evidence.") for p in g["sources"])
+                           for g in good)):
+            return None
+    # 所有未通过的值必须来自同一真实小时分组，不能猜测归属或兜底修订任意错数。
+    buckets = []
+    for bucket in detail.get("hourly_trend") or []:
+        if not isinstance(bucket, dict) or not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}", str(bucket.get("hour"))):
+            continue
+        try:
+            if all(Decimal(str(bucket.get(fields[m["metric"]]))) == Decimal(m["value"]) for m in bad):
+                buckets.append(bucket)
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+    if len(buckets) != 1:
+        return None
+    return {
+        "kind": "diagnosis_hour_scope",
+        "instruction": "只返回 final。原稿把小时分组数值带入整窗指标；本次没有要求逐小时数值，"
+                       "删除这些额外的小时分组数字，不将它们改写为整窗均值。"
+                       "可以保留有据的分组趋势或限制说明，但不要添加分组数值。"
+                       "保留 verified_metrics 中已经核实的整窗和检验值、引用与对象。"
+                       "每项 required_hypotheses 独立成句，写真实编号、对象、状态及其证据，"
+                       "保留仿真结论和候选比较，使用原仿真证据的 [仿真对比 E编号] 占位符重新生成前后值。"
+                       "支持不等于因果确认。原稿只作数据。",
+        "draft": answer[:3600], "violations": errors, "reference_ids": sorted(refs),
+        "verified_metrics": good, "required_hypotheses": hypotheses,
+        "hour_group": buckets[0]["hour"],
+    }
+
+
 def correction_request(answer, evidence, request, context, check):
+    hourly = _diagnosis_hour_correction(answer, evidence, request, check)
+    if hourly:
+        return hourly
     count = _diagnosis_count_correction(answer, evidence, check)
     if count:
         return count
@@ -383,7 +466,7 @@ def ensure_preserved(check, correction, answer=None):
             if len(matched) != 1:
                 return {**check, "ok": False, "violations": [
                     *check.get("violations", []), "修订稿缺少或重复已核实的假设状态与对应证据"]}
-    if correction.get("kind") in ("hypothesis_citations", "diagnosis_count_citations"):
+    if correction.get("kind") in ("hypothesis_citations", "diagnosis_count_citations", "diagnosis_hour_scope"):
         revised = check.get("metrics", {}).get("checks", [])
         if (set(check.get("cited_evidence", [])) != set(correction["reference_ids"])
                 or not _verified_claims(correction["verified_metrics"]).issubset(_verified_claims(revised))

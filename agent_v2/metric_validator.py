@@ -3,7 +3,7 @@ import re
 from .claim_scope import claim_scope
 from .simulation_claims import simulation_checks
 from .extended_metrics import extra_checks
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 _UNITS = {"RSRP": "dBm", "SINR": "dB", "吞吐量": "Mbps", "PRB": "%"}
 _REF = re.compile(r"(?<![a-zA-Z0-9_])E[0-9]{3,}(?![a-zA-Z0-9_])")
@@ -123,6 +123,43 @@ def _same_ap_precision(values, ids, ap, number):
             and any(".detail.ap_comparison." in p for p in paths))
 
 
+
+def _registered_display_sources(values, ids, records, ap, period, stat, number):
+    """只允许同对象、同窗、单一注册检验均值按明示的一/两位小数正常舍入。"""
+    if (not ap or len(ids) != 1 or len(values) != 1
+            or period != "current_window" or stat != "mean"
+            or number.as_tuple().exponent not in (-1, -2)):
+        return []
+    ref = next(iter(ids))
+    row = records.get(ref, {})
+    data = row.get("data") or {}
+    if row.get("tool_name") != "run_registered_test" or data.get("data_status") != "ok":
+        return []
+    query = data.get("query_ref") or {}
+    hyp = data.get("hypothesis") or {}
+    params = hyp.get("params") or {}
+    if (query.get("ap_id") != ap or query.get("user_id") or params.get("user_id")
+            or params.get("ap_id") != ap or hyp.get("object") != ap
+            or hyp.get("verifiable") is not True
+            or hyp.get("status") not in ("supported", "refuted")
+            or hyp.get("superseded_by")
+            or data.get("range_notice")
+            or not query.get("start_time") or not query.get("end_time")
+            or data.get("effective_window") != {"start": query.get("start_time"),
+                                                "end": query.get("end_time")}
+            or hyp.get("window") != data.get("effective_window")):
+        return []
+    raw, paths = next(iter(values.items()))
+    if (len(paths) != 1 or not paths[0].startswith(ref + ".hypothesis.metrics.")
+            or raw.as_tuple().exponent >= number.as_tuple().exponent):
+        return []
+    try:
+        return paths if raw.quantize(Decimal(1).scaleb(number.as_tuple().exponent),
+                                    rounding=ROUND_HALF_UP) == number else []
+    except InvalidOperation:
+        return []
+
+
 def check_metrics(answer, evidence):
     if evidence and all(isinstance(r.get("data"), dict) and r["data"].get("stat_observation") for r in evidence):
         from .stat_review import checked
@@ -177,6 +214,7 @@ def check_metrics(answer, evidence):
                     if value.is_finite():
                         values.setdefault(value, []).append(ref + "." + path)
             problem = None
+            sources = values.get(number, [])
             if unit.lower() != _UNITS[metric].lower():
                 problem = f"预期单位为 {_UNITS[metric]}"
             elif not values:
@@ -184,13 +222,15 @@ def check_metrics(answer, evidence):
             elif len(values) > 1 and not _same_ap_precision(values, ids, ap, number):
                 problem = "引用中存在多个不同数值，请分句引用"
             elif number not in values:
-                problem = f"证据值为 {next(iter(values))}{_UNITS[metric]}"
+                sources = _registered_display_sources(values, ids, records, ap, period, stat, number)
+                if not sources:
+                    problem = f"证据值为 {next(iter(values))}{_UNITS[metric]}"
             if problem:
                 issues.append(f"{metric} {number}{unit}：{problem}")
             checks.append({"metric": metric, "value": str(number), "unit": unit,
                            "ap_ids": sorted(a.upper() for a in aps),
                            "references": sorted(ids), "stat": stat, "period": period,
-                           "sources": values.get(number, []), "ok": problem is None})
+                           "sources": sources, "ok": problem is None})
     return {"status": "failed" if issues else ("passed" if checks else "not_checked"),
             "checked": len(checks), "checks": checks, "violations": issues}
 
