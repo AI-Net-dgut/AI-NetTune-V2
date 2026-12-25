@@ -69,6 +69,9 @@ SYSTEM_PROMPT = """
 28. 查询时段须与证据一致。对比可另列已核实的基准窗口。故障子时段仅使用
     detail.anomaly_spans 原始起止时间，单独一句写“AP编号 异常时段为 起点 至 终点 证据编号”。
     不把支持范围、小时分桶或推断时段当作异常区间。
+    fault_diagnosis 的整窗采样量使用同对象顶层 sample_count；detail.alarm_history 是小时分组，
+    time 仅标识分组时段。小时采样不足只限制该分组，不得说成整窗采样不足或据此否定整窗的注册检验。
+    如需说明分组，明确写出对象、小时分组及对应证据；不得把 RSRP 单项未越阈概括为无线环境良好。
 29. 证据带 versions（data_version/config_version/config_revision/data_source 等）时，
     不得声称引用了与证据 versions 不同的配置版本或数据版本。
 
@@ -79,6 +82,10 @@ SYSTEM_PROMPT = """
     必须重复指标名称，分别从 current_window 和 baseline_window 的 metrics 取值。
     故障研判优先使用 detail.kpi_evidence 的 avg_value，缺失指标取明确 AP 的 ap_comparison；
     假设检验用 hypothesis.metrics 对应值，分句标注来源，勿混用不同精度。
+    fault_diagnosis 中 spectrum_occupancy_bands / spectrum_power_bands 的 avg_value 是整窗内
+    同时越阈频段的最大数；不是频谱总频段数，也不是 threshold 门槛。若需要引用，独立一句写
+    “AP编号 占用率越阈频段最大数 N 个 E编号。”或“AP编号 功率越阈频段最大数 N 个 E编号。”
+    N 必须是对应 avg_value，不写成“共 N 个频段”。SINR 同样逐句写对象、均值、单位及证据编号。
 
 31. 用户未询问数据可用范围时，不输出 data_range、数据覆盖起止日期或版本自检清单。
     用户明确询问时，将支持范围独立成句：“数据覆盖范围为 起点 至 终点 证据编号 。”

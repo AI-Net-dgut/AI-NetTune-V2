@@ -200,5 +200,7 @@ def validate_final(answer, evidence, validator):
     if not isinstance(result, dict) or result.get("ok") is not True:
         return result
     metrics = check_metrics(answer, evidence)
-    return {**result, "metrics": metrics, "ok": not metrics["violations"],
-            "violations": [*result.get("violations", []), *metrics["violations"]]}
+    from .diagnosis_scope import scope_problems
+    scope = scope_problems(answer, evidence)
+    return {**result, "metrics": metrics, "ok": not (metrics["violations"] or scope),
+            "violations": [*result.get("violations", []), *metrics["violations"], *scope]}

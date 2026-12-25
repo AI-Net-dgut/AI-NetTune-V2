@@ -611,7 +611,7 @@ def build_candidates(ap, base, anomaly_type):
              "against_evidence": (
                  [f"网络表拥塞采样占比仅 {cong_r*100:.0f}%（未达 25% 阈值），"
                   f"本次结论主要由频谱维度触发"] if spec_only else
-                 [f"RSRP均值{rsrp:.1f}dBm正常，无线环境良好" if rsrp >= -105
+                 [f"RSRP均值{rsrp:.1f}dBm未低于覆盖判据阈值，仅说明该项未越阈" if rsrp >= -105
                   else f"RSRP均值{rsrp:.1f}dBm偏低，需叠加覆盖因素"]),
              "pending_checks": ["核查活跃用户数与容量规划"]},
             {"rank": 2, "cause": f"{ap}业务突发/流量高峰导致瞬时拥塞",
@@ -1222,7 +1222,11 @@ def _analyze_anomaly_uncached(req: AnomalyRequest):
                 alarm_history.append({
                     "time": hour, "ap_id": ap,
                     "anomaly_type": res["anomaly_type"], "level": res["level"],
-                    "cause": res["cause"],
+                    # judge_ap 同时用于整窗和小时分组；告警历史必须标明分组粒度。
+                    "cause": (res["cause"].replace("本窗口仅", f"{hour} 时分组（所选窗口内）仅", 1)
+                              .replace("均值不具统计意义，不下故障结论",
+                                       "该分组均值不具统计意义，不对该分组下故障结论")
+                              if "本窗口仅" in res["cause"] else res["cause"]),
                 })
     alarm_history = alarm_history[:50]
 

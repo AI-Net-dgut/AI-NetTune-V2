@@ -18,6 +18,19 @@ _COUNT_KEYS = {
     "连接": ("get_topology", "detail.link_count", "条"),
     "网格": ("get_heatmap", "value_stats.grid_count", "个"),
 }
+# 研判越阈频段最大数不是 query_spectrum 的频段总数。独立匹配，保留原有总数校验。
+_DIAG_BAND_LABELS = {
+    "spectrum_occupancy_bands": "占用率越阈频段最大数",
+    "spectrum_power_bands": "功率越阈频段最大数",
+}
+_DIAG_BAND = re.compile(
+    r"(?:频谱)?(?P<kind>占用率?|功率)\s*(?:越阈|超阈)\s*频段"
+    r"(?:最大(?:数量|数)?|数量|数)?\s*(?:为|是|有|共|[:：=])?\s*"
+    + _NUM + r"\s*(?P<u>个|条|台)?(?![\d.％%])")
+# 数字在前时也只识别明确的越阈类型，不把普通“50个频段”当作越阈数。
+_DIAG_BAND_REVERSE = re.compile(
+    r"(?<![\d.\-])" + _NUM + r"\s*(?P<u>个|条|台)\s*(?:频谱)?"
+    r"(?P<kind>占用率?|功率)\s*(?:越阈|超阈)\s*频段")
 # 先识别明确的子集计数，避免其数字被通用网格总数规则重复消费。
 _WEAK_COUNTS = tuple(re.compile(x) for x in (
     r"弱覆盖(?:的)?\s*网格(?:数量|总数|数)?\s*(?:总计|共有|共计|为|有|共|[:：=])?\s*" + _NUM + r"\s*(?P<u>个|条|台)?(?![\d.％%])",
@@ -58,6 +71,28 @@ def _one(rows, key, target):
     return rows[0] if len(rows) == 1 else {}
 
 
+def diagnosis_band_value(row, key, ap):
+    """只读取整窗定向研判中已存在的真实最大越阈数量，不读门槛。"""
+    d = row.get("data")
+    if (row.get("tool_name") != "fault_diagnosis" or row.get("status") != "success"
+            or not isinstance(d, dict) or d.get("data_status") != "ok"
+            or key not in _DIAG_BAND_LABELS):
+        return None
+    detail = d.get("detail") or {}
+    scope = _get(d, "query_ref.ap_id")
+    if (not isinstance(detail, dict) or detail.get("anomaly_scope") != "window"
+            or not isinstance(scope, str) or not ap or scope.upper() != ap.upper()
+            or (detail.get("ap_filter") not in (None, scope))):
+        return None
+    item = _one(detail.get("kpi_evidence"), "metric", key)
+    value = item.get("avg_value")
+    return value if type(value) is int and value >= 0 and item.get("status") == "异常" else None
+
+
+def diagnosis_band_path(key):
+    return f"detail.kpi_evidence[{key}].avg_value"
+
+
 def _source(row, tool, path, ap, band, label, unit):
     d = row.get("data")
     if row.get("tool_name") != tool or row.get("status") != "success" or not isinstance(d, dict):
@@ -66,6 +101,11 @@ def _source(row, tool, path, ap, band, label, unit):
         return None, path
     scope = _get(d,"query_ref.ap_id") or _get(d,"scope.ap_id") or _get(row,"arguments.ap_id")
     if ap and scope and ap != scope:
+        return None, path
+    if tool == "fault_diagnosis":
+        for key in _DIAG_BAND_LABELS:
+            if path == diagnosis_band_path(key):
+                return diagnosis_band_value(row, key, ap), path
         return None, path
     if tool == "get_heatmap" and label in _METRICS:
         if d.get("metric") != _METRICS[label][0] or d.get("unit") != unit:
@@ -173,6 +213,13 @@ def extra_checks(sentence, refs, records):
             bad=len(bands)>1)
 
     seen = set()
+    for pattern in (_DIAG_BAND, _DIAG_BAND_REVERSE):
+        for m in pattern.finditer(sentence):
+            if m.span("n") in seen:
+                continue
+            seen.add(m.span("n"))
+            key = ("spectrum_power_bands" if m["kind"] == "功率" else "spectrum_occupancy_bands")
+            add(m, "fault_diagnosis", diagnosis_band_path(key), _DIAG_BAND_LABELS[key], "个", "count")
     for pattern in _WEAK_COUNTS:
         for m in pattern.finditer(sentence):
             if m.span("n") not in seen:
