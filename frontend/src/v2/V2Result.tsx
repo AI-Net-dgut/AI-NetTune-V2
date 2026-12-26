@@ -105,7 +105,7 @@ function HypothesisList({ hypotheses, forecast }: { hypotheses: V2Hypothesis[]; 
   return (
     <div className="ain-diagnosis-sections">
       <section className="ain-diagnosis-section is-reason" aria-labelledby="ain-v2-hypotheses-title">
-        <h4 id="ain-v2-hypotheses-title">原因判断与限制</h4>
+        <h4 id="ain-v2-hypotheses-title">{forecast ? "预测口径与限制" : "原因判断"}</h4>
         <ul className="ain-v2-hypotheses">
           {active.map(hypothesis => (
             <li key={hypothesis.hypothesis_id} className="ain-v2-hypothesis">
@@ -123,9 +123,7 @@ function HypothesisList({ hypotheses, forecast }: { hypotheses: V2Hypothesis[]; 
             </li>
           ))}
         </ul>
-        <p className="ain-v2-note">
-          {forecast ? "以上为预测口径下的判断，不代表未来实测结果。" : "以上为基于当前窗口证据的判断，不等同于确认根因。"}
-        </p>
+        {forecast && <p className="ain-v2-note">以上为预测口径下的判断，不代表未来实测结果。</p>}
       </section>
     </div>
   );
@@ -140,7 +138,7 @@ function CauseList({ causes, limitations, forecast }: {
   return (
     <div className="ain-diagnosis-sections">
       <section className="ain-diagnosis-section is-reason" aria-labelledby="ain-v2-causes-title">
-        <h4 id="ain-v2-causes-title">{forecast ? "预测口径与限制" : "原因判断与限制"}</h4>
+        <h4 id="ain-v2-causes-title">{forecast ? "预测口径与限制" : causes.length > 0 ? "原因判断" : "限制说明"}</h4>
         {causes.length > 0 && (
           <ul className="ain-v2-hypotheses">
             {causes.map((cause, index) => (
@@ -154,7 +152,7 @@ function CauseList({ causes, limitations, forecast }: {
                   </span>
                 </div>
                 {cause.rationale && <p className="ain-v2-cause-rationale">{cause.rationale}</p>}
-                {cause.limitations.length > 0 && (
+                {forecast && cause.limitations.length > 0 && (
                   <ul className="ain-v2-cause-limits">
                     {cause.limitations.map((limitation, limitIndex) => (
                       <li key={limitIndex}>{limitation}</li>
@@ -165,16 +163,14 @@ function CauseList({ causes, limitations, forecast }: {
             ))}
           </ul>
         )}
-        {limitations.length > 0 && (
+        {(forecast || causes.length === 0) && limitations.length > 0 && (
           <ul className="ain-v2-limitations">
             {limitations.map((limitation, index) => (
               <li key={index}>{limitation}</li>
             ))}
           </ul>
         )}
-        <p className="ain-v2-note">
-          {forecast ? "以上为预测口径与限制说明，不代表未来实测结果。" : "以上为基于当前窗口证据的判断，不等同于确认根因。"}
-        </p>
+        {forecast && <p className="ain-v2-note">以上为预测口径与限制说明，不代表未来实测结果。</p>}
       </section>
     </div>
   );
@@ -259,11 +255,9 @@ function ExtraSections({ sections }: { sections: { title: string; text: string }
 
 function FailurePanel({
   result,
-  onSwitchToV1,
   forecast,
 }: {
   result: V2Response;
-  onSwitchToV1?: () => void;
   forecast: boolean;
 }) {
   const status = resultStatus(result);
@@ -279,23 +273,15 @@ function FailurePanel({
         <strong>{forecast ? "预测研判未完成" : status.label}</strong>
         <p>{message}</p>
       </div>
-      {onSwitchToV1 && (
-        <div className="ain-v2-failure-actions">
-          <span>{forecast ? "本次不会自动切换到标准预测研判。" : "本次不会自动切换分析方式。"}</span>
-          <button type="button" className="ain-button" onClick={onSwitchToV1}>切换到标准分析</button>
-        </div>
-      )}
     </div>
   );
 }
 
 export default function V2Result({
   result,
-  onSwitchToV1,
   variant = "analysis",
 }: {
   result: V2Response;
-  onSwitchToV1?: () => void;
   /** 预测研判使用预测口径的标题与来源标注；普通深度分析保持原样。 */
   variant?: "analysis" | "forecast";
 }) {
@@ -304,7 +290,7 @@ export default function V2Result({
   if (!data) {
     return (
       <section className="ain-v2-result" aria-label={forecast ? "预测研判未完成" : "深度分析未完成"}>
-        <FailurePanel result={result} onSwitchToV1={onSwitchToV1} forecast={forecast} />
+        <FailurePanel result={result} forecast={forecast} />
       </section>
     );
   }
@@ -313,7 +299,7 @@ export default function V2Result({
   if (!success) {
     return (
       <section className="ain-v2-result" aria-label={forecast ? "预测研判未完成" : "深度分析未完成"}>
-        <FailurePanel result={result} onSwitchToV1={onSwitchToV1} forecast={forecast} />
+        <FailurePanel result={result} forecast={forecast} />
       </section>
     );
   }
@@ -333,9 +319,11 @@ export default function V2Result({
   const hasVerdict = Boolean(verdict && (verdict.label || verdict.summary || verdict.status));
   const verdictTitle = verdict?.label
     || (verdict?.status ? verdictStatusLabel(verdict.status) : "深度分析结论");
+  const verdictStatusText = verdict?.status ? verdictStatusLabel(verdict.status) : "";
   const selected = structuredFacts.length > 0
     ? { primary: structuredFacts.slice(0, 6), rest: structuredFacts.slice(6) }
     : selectKeyFacts(legacyFacts, data.hypotheses, digest.conclusion);
+  const hasFactsFrame = selected.primary.length > 0;
   const answer = digest.conclusion || "本次分析未返回可展示的结论。";
   const hasCheckedNumbers = allFacts.length > 0;
   const insufficientData = presentation?.verdict?.status === "insufficient_data"
@@ -380,9 +368,9 @@ export default function V2Result({
           <>
             <div className="ain-v2-verdict-head">
               <h3 className="ain-v2-verdict-label">{verdictTitle}</h3>
-              {verdict?.label && verdict.status && (
+              {verdict?.label && verdict.status && verdictStatusText && !verdictTitle.includes(verdictStatusText) && (
                 <span className="ain-v2-badge" data-tone={verdictTone(verdict.status, verdict.severity)}>
-                  {verdictStatusLabel(verdict.status)}
+                  {verdictStatusText}
                 </span>
               )}
             </div>
@@ -408,9 +396,14 @@ export default function V2Result({
         ) : (
           <p className="ain-verdict-summary ain-v2-answer">{answer}</p>
         )}
-        <KeyFacts primary={selected.primary} rest={selected.rest} total={allFacts.length} forecast={forecast} />
-        <DataQualityNotice quality={presentation?.data_quality} />
+        {!hasFactsFrame && <DataQualityNotice quality={presentation?.data_quality} />}
       </article>
+      {hasFactsFrame && (
+        <div className="ain-v2-facts-frame">
+          <KeyFacts primary={selected.primary} rest={selected.rest} total={allFacts.length} forecast={forecast} />
+          <DataQualityNotice quality={presentation?.data_quality} />
+        </div>
+      )}
       {useStructuredCauses ? (
         <CauseList causes={structuredCauses} limitations={structuredLimitations} forecast={forecast} />
       ) : (

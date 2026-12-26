@@ -267,8 +267,9 @@
 :root[data-theme="dark"] .ain-workspace-context[data-kind="mixed"] > div > span { color: var(--ain-text-strong); background: var(--ain-warning-bg); }
   :root[data-theme="dark"] .ain-workspace-context h2 { color: var(--ain-text-strong); }
   :root[data-theme="dark"] .ain-workspace-context small { color: var(--ain-text-muted); }
-  :root[data-theme="dark"] .ain-workspace-context .ain-workspace-question { color: var(--ain-text-strong); }
-  :root[data-theme="dark"] .ain-workspace-context dl { color: var(--ain-link); }
+:root[data-theme="dark"] .ain-workspace-context .ain-workspace-question { color: var(--ain-text-strong); }
+:root[data-theme="dark"] .ain-workspace-context .ain-workspace-fallback { border-left-color: var(--ain-link); background: var(--ain-info-bg); color: var(--ain-link); }
+:root[data-theme="dark"] .ain-workspace-context dl { color: var(--ain-link); }
   :root[data-theme="dark"] .ain-workspace-context dt { color: var(--ain-text-muted); }
   :root[data-theme="dark"] .ain-workspace-stage-footer { border-top: 1px solid var(--ain-border); background: var(--ain-surface-2); }
   :root[data-theme="dark"] .ain-workspace-stage-guidance { color: var(--ain-link); }

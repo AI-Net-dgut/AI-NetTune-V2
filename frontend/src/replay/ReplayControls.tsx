@@ -4,18 +4,9 @@ import type { ReplayAction, ReplayState } from "./replayState";
 import { formatReplayTime } from "./replayState";
 import "./ReplayControls.css";
 
-interface ForecastEntry {
-  label: string;
-  count: number;
-  disabled: boolean;
-  title: string;
-  onOpen: () => void;
-}
-
-export default function ReplayControls({ state, act, loading, onReload, config, buffering = false, forecast }: {
+export default function ReplayControls({ state, act, loading, onReload, config, buffering = false }: {
   state: ReplayState; act: (action: ReplayAction) => void; loading: boolean;
   onReload: () => void; config: ReplayConfig; buffering?: boolean;
-  forecast?: ForecastEntry;
 }) {
   const disabled = state.locked || loading || !state.ready;
   const status = loading ? "正在读取历史数据" : !state.ready ? "等待数据" : buffering ? "正在缓冲回放数据" : state.locked
@@ -26,17 +17,6 @@ export default function ReplayControls({ state, act, loading, onReload, config, 
         <strong><time dateTime={formatReplayTime(state.currentMs).replace(" ", "T") + "+08:00"}>
           {formatReplayTime(state.currentMs)}</time><small>北京时间</small></strong></div>
       <span className="ain-replay-status" data-playing={state.playing} role="status">{status}</span>
-      {forecast && <button type="button" className="ain-button ain-forecast-entry"
-        disabled={forecast.disabled} onClick={forecast.onOpen} title={forecast.title}
-        aria-label={`预测预警：${forecast.label}`}>
-        <svg className="ain-forecast-entry-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          {forecast.count > 0
-            ? <><path d="M10 2 19 18H1Z" fill="currentColor" /><path d="M10 7v5M10 15v.1" stroke="white" strokeWidth="2" strokeLinecap="round" /></>
-            : <><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx="10" cy="10" r="2.2" fill="currentColor" /></>}
-        </svg>
-        预测预警
-        {forecast.count > 0 && <span className="ain-forecast-entry-count">{forecast.count}</span>}
-      </button>}
       <div className="ain-replay-actions">
         <button className="ain-button" type="button" disabled={loading || !state.ready}
           onClick={() => act({ type: state.playing ? 'pause' : 'play' })}>{state.playing ? '暂停回放' : '继续回放'}</button>

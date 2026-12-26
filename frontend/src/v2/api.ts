@@ -4,13 +4,23 @@ import { parseV2Response, type V2Response } from "./contract";
 /** 多工具分析会串行调用模型和工具，给足余量；V2 页面等待期间只显示“分析中”。 */
 export const V2_TIMEOUT_MS = 240_000;
 
+export type V2RequestFailureKind =
+  | "parse"
+  | "timeout"
+  | "connection"
+  | "cancelled"
+  | "invalid"
+  | "unknown";
+
 export class V2RequestError extends Error {
   readonly httpStatus: number | null;
+  readonly kind: V2RequestFailureKind;
 
-  constructor(message: string, httpStatus: number | null = null) {
+  constructor(message: string, httpStatus: number | null = null, kind: V2RequestFailureKind = "unknown") {
     super(message);
     this.name = "V2RequestError";
     this.httpStatus = httpStatus;
+    this.kind = kind;
   }
 }
 
@@ -25,9 +35,9 @@ interface V2RequestLabels {
 const ANALYSIS_LABELS: V2RequestLabels = {
   name: "深度分析",
   parseMessage: "深度分析返回了无法解析的响应，请稍后重试。",
-  timeoutMessage: `深度分析超时（${V2_TIMEOUT_MS / 1000} 秒），请稍后重试或使用标准分析。`,
+  timeoutMessage: `深度分析超时（${V2_TIMEOUT_MS / 1000} 秒），请稍后重试。`,
   cancelledMessage: "深度分析请求已取消。",
-  connectionMessage: "无法连接深度分析服务，请稍后重试或使用标准分析。",
+  connectionMessage: "无法连接深度分析服务，请稍后重试。",
 };
 
 const FORECAST_LABELS: V2RequestLabels = {
@@ -68,7 +78,7 @@ async function requestV2(
       payload = await response.json();
     } catch {
       if (response.ok) {
-        throw new V2RequestError(labels.parseMessage);
+        throw new V2RequestError(labels.parseMessage, null, "parse");
       }
       return {
         code: response.status,
@@ -81,11 +91,11 @@ async function requestV2(
   } catch (error) {
     if (error instanceof V2RequestError) throw error;
     if (controller.signal.aborted) {
-      if (timedOut) throw new V2RequestError(labels.timeoutMessage);
+      if (timedOut) throw new V2RequestError(labels.timeoutMessage, null, "timeout");
       if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-      throw new V2RequestError(labels.cancelledMessage);
+      throw new V2RequestError(labels.cancelledMessage, null, "cancelled");
     }
-    throw new V2RequestError(labels.connectionMessage);
+    throw new V2RequestError(labels.connectionMessage, null, "connection");
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abortFromCaller);
@@ -133,7 +143,7 @@ export async function analyzeV2Forecast(
   fetcher: typeof fetch = fetch,
 ): Promise<V2Response> {
   if (!input.forecastId.trim()) {
-    throw new V2RequestError("本次预测缺少快照编号，请重新预览预测后再研判。");
+    throw new V2RequestError("本次预测缺少快照编号，请重新预览预测后再研判。", null, "invalid");
   }
   const body: Record<string, unknown> = {
     message: input.message.trim(),

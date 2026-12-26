@@ -82,13 +82,13 @@ function EvidenceMap({ data, spatial, target, onSelect, connections }: {
   </SpatialChart>;
 }
 
-export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, spatialPending, spatialError, onSpatialRetry, busy, onTool, selection = null, userResult = null, headerNote = null, allowToolQueries = true, focusOnSelection = true }: {
+export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, spatialPending, spatialError, onSpatialRetry, busy, onTool, selection = null, userResult = null, headerNote = null, allowToolQueries = true, focusOnSelection = true, className = "" }: {
   data: DashboardData; diagnosis: Diagnosis | null; toolResult: ChatResult | null; spatial: SpatialMapData | null;
   userResult?: ChatResult | null;
   spatialPending: boolean; spatialError: string; onSpatialRetry: () => void; busy: boolean;
   onTool: (type: "heatmap" | "topology") => void; selection?: EvidenceSelection | null;
   /** V2 当前窗口复用图表时可补充数据来源说明，并关闭会切回 V1 查询的按钮。 */
-  headerNote?: ReactNode; allowToolQueries?: boolean; focusOnSelection?: boolean;
+  headerNote?: ReactNode; allowToolQueries?: boolean; focusOnSelection?: boolean; className?: string;
 }) {
   const evidenceRef = useRef<HTMLElement>(null);
   // 图表画布/轴/提示框颜色随主题切换（深色下白底画布会变成深底）。
@@ -158,7 +158,7 @@ export default function DiagnosisCharts({ data, diagnosis, toolResult, spatial, 
   const usingTool = Boolean(toolView === view && useTool && toolResult?.chart);
   const originalMetric = toolResult?.chart?.type === "line" ? toolLineMetadata(toolResult.chart.option).label
     : toolResult?.chart?.type === "heatmap" ? "RSRP / dBm" : "窗口连接关系";
-  return <section ref={evidenceRef} tabIndex={-1} style={{ scrollMarginTop: 16 }} className="ain-ai-evidence" aria-label="辅助判断图表">
+  return <section ref={evidenceRef} tabIndex={-1} style={{ scrollMarginTop: 16 }} className={`ain-ai-evidence${className ? ` ${className}` : ""}`} aria-label="辅助判断图表">
     <div className="ain-ai-subheading"><h4>研判证据图</h4><div className="ain-ai-chart-actions">
       {([['trend', '指标趋势'], ['coverage', '覆盖热力图'], ['connections', '连接关系'], ['comparison', '对象对比']] as const).map(([key, label]) =>
         <button key={key} className="ain-button" type="button" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}

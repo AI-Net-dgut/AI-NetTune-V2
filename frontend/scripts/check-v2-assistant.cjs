@@ -52,6 +52,7 @@ function failRequire(id) {
 
 const contract = loadTs('src/v2/contract.ts', failRequire);
 const presentation = loadTs('src/v2/presentation.ts', failRequire);
+const fallback = loadTs('src/v2/fallback.ts', failRequire);
 const examples = loadTs('src/v2/examples.ts', failRequire);
 const questionIntent = loadTs('src/replay/questionIntent.ts', failRequire);
 const forecastCharts = loadTs('src/v2/forecastCharts.ts', id => {
@@ -75,6 +76,7 @@ const historyStore = loadTs('src/history/store.ts', id => {
   if (id === './historyModel') return historyModel;
   return failRequire(id);
 });
+const planCandidates = loadTs('src/v2/planCandidates.ts', failRequire);
 const reactRequire = id => {
   if (id === 'react') return React;
   if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') return require(id);
@@ -84,7 +86,9 @@ const replyStub = { ReplyText: ({ text }) => React.createElement('p', null, text
 const componentRequire = id => {
   if (id === './presentation') return presentation;
   if (id === './contract') return contract;
+  if (id === './planCandidates') return planCandidates;
   if (id === '../chat/AnalysisNarrative') return replyStub;
+  if (id === '../components/management/PlanDetail.css') return {};
   if (id === './V2Result.css') return {};
   return reactRequire(id);
 };
@@ -444,6 +448,31 @@ function makeApi(fetchImpl) {
   timeoutApi.timer()();
   await assert.rejects(timeout, error => /超时/.test(error.message));
 
+  // 自动降级：深度请求失败时给出精简原因，并明确当前改用指标规则研判。
+  assert.equal(fallback.fallbackFromV2Response(ok), null);
+  assert.equal(fallback.fallbackFromV2Response(rejected)?.reason, '深度结论未通过数值核对');
+  assert.equal(fallback.fallbackFromV2Response(unavailable)?.reason, '深度分析服务未启用');
+  assert.equal(fallback.fallbackFromV2Response(unavailable)?.method, '指标规则研判');
+  assert.equal(
+    fallback.fallbackFromV2Response({
+      code: 0,
+      message: '',
+      data: { status: 'success', presentation: { verdict: { status: 'insufficient_data' } } },
+      httpStatus: 200,
+    })?.reason,
+    '当前窗口未取得可用采样',
+  );
+  assert.equal(fallback.fallbackFromV2Error('timeout')?.reason, '深度分析超时');
+  assert.equal(fallback.fallbackFromV2Error('cancelled'), null);
+  assert.equal(fallback.fallbackFromUnavailable('深度分析当前仅支持校园场景').reason, '当前场景暂不支持深度分析');
+  assert.equal(
+    fallback.fallbackFromForecastResponse({ code: 40903, message: '快照已变化', data: null, httpStatus: 409 })?.reason,
+    '预测快照已失效',
+  );
+  assert.equal(fallback.fallbackFromForecastError('connection')?.method, '规则预测研判');
+  assert.doesNotMatch(fallback.FALLBACK_METHOD, /标准分析/);
+  assert.doesNotMatch(fallback.FORECAST_FALLBACK_METHOD, /标准分析/);
+
   // ===== 预测研判 V2：快照上下文、预测图表序列与历史回放 =====
   const forecastChartData = {
     kind: 'forecast_coverage',
@@ -614,7 +643,6 @@ function makeApi(fetchImpl) {
   const forecastResultMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: forecastResponse,
     variant: 'forecast',
-    onSwitchToV1: () => {},
   }));
   assert.match(forecastResultMarkup, /预测研判结论/);
   assert.match(forecastResultMarkup, /AI 预测研判 · 预测依据已核对/);
@@ -636,7 +664,6 @@ function makeApi(fetchImpl) {
       requestId: 11,
     },
     variant: 'forecast',
-    onSwitchToV1: () => {},
   }));
   assert.match(forecastPlanMarkup, /候选方案/);
   assert.match(forecastPlanMarkup, /调整 AP-03 发射功率/);
@@ -850,7 +877,6 @@ function makeApi(fetchImpl) {
 
   const structuredMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: presentationResponse,
-    onSwitchToV1: () => {},
   }));
   assert.match(structuredMarkup, /AP-01 弱覆盖异常/);
   assert.match(structuredMarkup, /当前窗口 AP-01 存在弱覆盖，根因尚未确认/);
@@ -861,17 +887,33 @@ function makeApi(fetchImpl) {
   assert.match(structuredMarkup, /需关注/);
   assert.match(structuredMarkup, /样本 240/);
   assert.match(structuredMarkup, /RSRP 均值低于阈值，且弱覆盖采样占比达到 63%/);
-  assert.match(structuredMarkup, /尚未核对天线倾角与现场遮挡/);
-  assert.match(structuredMarkup, /本次未核查现场配置与外部干扰/);
+  assert.doesNotMatch(structuredMarkup, /尚未核对天线倾角与现场遮挡/);
+  assert.doesNotMatch(structuredMarkup, /本次未核查现场配置与外部干扰/);
   assert.match(structuredMarkup, /尚未核对现场配置/);
   assert.match(structuredMarkup, /时间窗口已裁剪/);
   assert.match(structuredMarkup, /本次核查范围/);
   assert.match(structuredMarkup, /自动修订后核对/);
+  assert.match(structuredMarkup, /class="ain-v2-facts-frame"/);
   assert.doesNotMatch(structuredMarkup, /E001/);
+
+  const performanceResponse = structuredClone(presentationResponse);
+  performanceResponse.data.presentation.verdict = {
+    ...performanceResponse.data.presentation.verdict,
+    status: 'performance_warning',
+    label: 'AP-01 性能提示',
+    severity: 'low',
+    current_state: 'normal',
+    summary: 'AP-01 部分采样指标偏低，但未达到故障判据',
+    confidence_note: '当前窗口未达到故障判据',
+  };
+  const performanceMarkup = renderToStaticMarkup(React.createElement(V2Result, {
+    result: performanceResponse,
+  }));
+  assert.match(performanceMarkup, /AP-01 性能提示/);
+  assert.doesNotMatch(performanceMarkup, />性能提示</);
 
   const fallbackMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: ok,
-    onSwitchToV1: () => {},
   }));
   assert.equal(ok.data.presentation, undefined);
   assert.match(fallbackMarkup, /AP-01 弱覆盖/);
@@ -881,10 +923,9 @@ function makeApi(fetchImpl) {
 
   const failedMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: rejected,
-    onSwitchToV1: () => {},
   }));
   assert.match(failedMarkup, /已隐藏回答/);
-  assert.match(failedMarkup, /切换到标准分析/);
+  assert.doesNotMatch(failedMarkup, /切换到标准分析/);
   assert.doesNotMatch(failedMarkup, /AP-01 弱覆盖/);
 
   const noHypotheses = contract.parseV2Response({
@@ -899,7 +940,6 @@ function makeApi(fetchImpl) {
   }, 200);
   const noHypothesesMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: noHypotheses,
-    onSwitchToV1: () => {},
   }));
   assert.match(noHypothesesMarkup, /AP-01 弱覆盖/);
   assert.doesNotMatch(noHypothesesMarkup, /原因判断与限制/);
@@ -914,7 +954,6 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 1,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(planMarkup, /核查 AP-01 天线倾角与发射功率/);
   assert.match(planMarkup, /先确认现场状态再决定是否调整/);
@@ -943,7 +982,6 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 2,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(absentPlanMarkup, /本次未达到可执行方案条件/);
 
@@ -961,7 +999,6 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 3,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(legacyPlanMarkup, /处理方案与仿真比较/);
   assert.match(legacyPlanMarkup, /新增单载波/);
@@ -1007,7 +1044,6 @@ function makeApi(fetchImpl) {
 
   const insufficientMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: insufficientResponse,
-    onSwitchToV1: () => {},
   }));
   assert.match(insufficientMarkup, /数据不足/);
   assert.match(insufficientMarkup, /所选窗口内没有可用采样，请调整时间或查询对象。/);
@@ -1026,7 +1062,6 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 7,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(insufficientPlanMarkup, /数据不足，未生成方案。/);
 
@@ -1055,7 +1090,6 @@ function makeApi(fetchImpl) {
   assert.equal(leanSuccess.data.steps, undefined);
   const leanMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: leanSuccess,
-    onSwitchToV1: () => {},
   }));
   assert.match(leanMarkup, /AP-01 弱覆盖异常/);
   assert.match(leanMarkup, /自动修订后核对/);
@@ -1112,7 +1146,6 @@ function makeApi(fetchImpl) {
 
   const readableMarkup = renderToStaticMarkup(React.createElement(V2Result, {
     result: fieldResponse,
-    onSwitchToV1: () => {},
   }));
   assert.match(readableMarkup, /查看证据来源（1）/);
   assert.match(readableMarkup, /AP-01 当前窗口故障研判/);
@@ -1129,7 +1162,6 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 8,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(planCandidateMarkup, /候选方案/);
   assert.match(planCandidateMarkup, /调整 AP-01 倾角/);
@@ -1137,6 +1169,8 @@ function makeApi(fetchImpl) {
   assert.match(planCandidateMarkup, /RSRP：-102\.1 dBm → -96\.4 dBm（变化 5\.7 dBm）/);
   assert.match(planCandidateMarkup, /确认现场遮挡/);
   assert.match(planCandidateMarkup, /可能影响相邻区域/);
+  assert.doesNotMatch(planCandidateMarkup, /切换到标准分析/);
+  assert.doesNotMatch(planCandidateMarkup, /参数调整与仿真交互请使用标准分析/);
 
   const multiPlanResponse = contract.parseV2Response({
     code: 0,
@@ -1167,7 +1201,6 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 9,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(multiPlanMarkup, /切换方案/);
   assert.match(multiPlanMarkup, /调整发射功率/);
@@ -1199,10 +1232,34 @@ function makeApi(fetchImpl) {
       window: null,
       requestId: 10,
     },
-    onSwitchToV1: () => {},
   }));
   assert.match(enumPlanMarkup, /扩容载波：不扩容 → 新增 1 个载波/);
   assert.doesNotMatch(enumPlanMarkup, /one_carrier|：none/);
+
+  const bridgeCandidate = {
+    id: 'bridge-1', name: '新增载波扩容', target_ap: 'AP-01',
+    parameters: [{ name: '扩容载波', current: 'none', suggested: 'one_carrier', unit: '' }],
+  };
+  const bridgeStandard = {
+    id: 'PLAN-capacity', name: '新增载波扩容', objectIds: ['AP-01'],
+    parameters: [{ id: 'capacity', currentValue: 'none', suggestedValue: 'one_carrier' }],
+  };
+  assert.equal(planCandidates.standardPlansForCandidates([bridgeCandidate], [bridgeStandard])?.[0], bridgeStandard);
+  assert.equal(planCandidates.standardPlansForCandidates([bridgeCandidate], [{ ...bridgeStandard, name: '其他方案' }]), null);
+  assert.equal(planCandidates.standardPlansForCandidates([bridgeCandidate], [{
+    ...bridgeStandard,
+    parameters: [{ id: 'capacity', currentValue: 'none', suggestedValue: 'two_carriers' }],
+  }]), null);
+
+  const tiltCandidate = {
+    id: 'bridge-2', name: '下调天线下倾角', target_ap: 'AP-02',
+    parameters: [{ name: '天线下倾角', current: 8, suggested: 5, unit: '°' }],
+  };
+  const tiltStandard = {
+    id: 'PLAN-tilt', name: '下调天线下倾角', objectIds: ['AP-02'],
+    parameters: [{ id: 'tilt', currentValue: 8, suggestedValue: 5 }],
+  };
+  assert.equal(planCandidates.standardPlansForCandidates([tiltCandidate], [tiltStandard])?.[0], tiltStandard);
 
   const historyResponse = {
     ...presentationResponse,

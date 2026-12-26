@@ -71,7 +71,7 @@ export default function ObservationPanel({ data, target, period, onPeriod, onSel
       <p>吞吐量 {displayMetric(linkMeans.throughputMbps ?? undefined)} Mbps</p>
       <button className="ain-button" type="button" onClick={() => onSelect({ kind: 'ap', id: selectedLink.source })}>查看 {selectedLink.source}</button>
     </div>}
-    <details className="ain-observation-details"><summary>更多指标与历史连接</summary>
+    <details className="ain-observation-details" open><summary>更多指标与历史连接</summary>
       <div className="ain-observation-detail-body" role="region" aria-label="更多指标与历史连接" tabIndex={0}>
       <p className="ain-observation-note">统计使用 {snapshot.records.length} 条去重记录；缺失指标不计入均值。</p>
       <p className="ain-observation-note">{target.kind === 'all' ? '全网均值用于性能概览，空间分布请看主图。' : target.kind === 'ap' ? '仅统计各采样时刻由该 AP 实际服务的用户记录。' : period === 'latest' ? '仅显示全网最新采样帧中该 UE 的记录。' : '该 UE 在所选窗口内的有效采样均值。'}</p>

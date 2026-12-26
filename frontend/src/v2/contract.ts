@@ -811,7 +811,7 @@ export function parseV2Response(payload: unknown, httpStatus: number): V2Respons
   if (httpStatus === 405) {
     return {
       code: 405,
-      message: "深度分析暂未启用，请稍后重试或使用标准分析。",
+    message: "深度分析暂未启用，请稍后重试。",
       data: null,
       httpStatus,
     };

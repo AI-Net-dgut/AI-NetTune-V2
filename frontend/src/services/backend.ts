@@ -410,6 +410,26 @@ export async function analyzeNetwork(scope: QueryScope, signal?: AbortSignal): P
   const data = await request("/analyze/anomaly", signal, { scenario: scope.scenario, window_start: scope.start, window_end: scope.end, metrics: ["rsrp", "sinr", "throughput", "prb_usage", "packet_loss"] });
   return parseDiagnosis(data, scope);
 }
+/**
+ * 深度分析页需要复用标准方案的可调参数、重算仿真、应用到仿真网络和导出能力。
+ * 这里只取与当前窗口/AP 一致的标准候选方案；方案生成后同样会进入后端方案缓存，
+ * 因此 /plan/simulate 可以继续使用同一份方案快照。
+ */
+export async function fetchAnomalyPlans(
+  scope: QueryScope,
+  apId: string | null | undefined,
+  signal?: AbortSignal,
+): Promise<TreatmentPlan[]> {
+  validateScope(scope);
+  const data = await request("/analyze/anomaly", signal, {
+    scenario: scope.scenario,
+    window_start: scope.start,
+    window_end: scope.end,
+    metrics: ["rsrp", "sinr", "throughput", "prb_usage", "packet_loss"],
+    ...(apId ? { ap_id: apId } : {}),
+  });
+  return parsePlans(data.plans, scope);
+}
 /** 用用户修改后的参数重算"原配置 vs 方案"的预计效果（接口14）。 */
 export async function simulatePlan(scope: QueryScope, plan: TreatmentPlan, values: Record<string, string>,
   apId: string, signal?: AbortSignal): Promise<SimulationResult | null> {

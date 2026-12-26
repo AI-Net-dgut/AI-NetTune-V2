@@ -62,8 +62,6 @@ export default function UEComparisonCharts({ data, comparisonScope, target, peri
       title={`${METRIC_META[metric].label} / ${METRIC_META[metric].unit}`} description={`各UE对比 · ${METRIC_META[metric].unit}`} height={Math.max(72, items.length * 18 + 24)}
       option={ueComparisonOption(items, metric, selectedUeId, palette)} className="ain-ue-comparison-chart" onSelect={onSelectUE} />)}</div>
       : <p className="ain-observation-empty">该 AP 在此统计范围内没有服务用户。可切换“窗口均值”或返回全网查看。</p>}
-    <div className="ain-ue-comparison-buttons" aria-label="选择对比用户">{items.map(item => <button type="button" key={item.ueId}
-      aria-pressed={item.ueId === selectedUeId} onClick={() => onSelectUE(item.ueId)}>{item.ueId}</button>)}</div>
     <p className="ain-observation-note">点击柱子可联动；缺失值留空。{selectedUeId && ` 当前高亮：${selectedUeId}。`}</p>
   </section>;
 }

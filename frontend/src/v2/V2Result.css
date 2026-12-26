@@ -75,6 +75,33 @@
   margin-top: 4px;
   min-width: 0;
 }
+.ain-v2-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 7px;
+}
+.ain-v2-plan-head h3 {
+  margin: 0;
+  color: var(--ain-text-strong);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.ain-v2-plan-head > span {
+  color: var(--ain-text-muted);
+  font-size: 11px;
+}
+.ain-v2-plan-single {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 9px;
+  color: var(--ain-text-strong);
+  font-size: 12px;
+}
+.ain-v2-plan-single strong { font-weight: 600; }
 .ain-v2-plan > h3 {
   margin: 0 0 4px;
   color: var(--ain-text-strong);
@@ -268,4 +295,626 @@
     max-width: none;
     text-align: left;
   }
+}
+
+/* ===== 深度分析结果与候选方案：整体字号放大一档 =====
+   层级固定为：蓝色小标题 > 黑色回答句 > 灰色补充说明；只作用于深度分析内容，
+   不改标准分析的既有字号。工作台与历史详情使用同一套规则。 */
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) :is(.ain-v2-result, .ain-v2-plan) {
+  --ain-v2-title-size: 17px;
+  --ain-v2-answer-size: 15px;
+  --ain-v2-note-size: 13px;
+  font-size: var(--ain-v2-answer-size);
+}
+
+/* 研判结论与关键数据拆成上下两个独立卡片。 */
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-verdict {
+  margin: 0 0 8px;
+  padding: 12px 14px 13px;
+  border-radius: 10px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-facts-frame {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 12px 14px 13px;
+  border: 1px solid var(--ain-border);
+  border-radius: 10px;
+  background: var(--ain-surface);
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-facts-frame .ain-key-facts {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* 问题研判：结论、原因与关键数据的字号。 */
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-verdict-kicker {
+  font-size: var(--ain-v2-title-size);
+  letter-spacing: 0;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-verdict-source {
+  font-size: 12px;
+  line-height: 1.5;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-verdict-label {
+  font-size: 16px;
+  line-height: 1.45;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-badge {
+  font-size: 12px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-verdict-summary {
+  font-size: var(--ain-v2-answer-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-note {
+  font-size: var(--ain-v2-note-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-facts-heading h4 {
+  font-size: 16px;
+  line-height: 1.45;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-facts-heading > span {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-fact-label,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-fact-object {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-fact-value {
+  font-size: 19px;
+  line-height: 1.3;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-fact-value small {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-fact-foot {
+  font-size: 12px;
+  line-height: 1.5;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-key-fact-status {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-fact-threshold {
+  font-size: 12px;
+  line-height: 1.55;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-more-facts > summary {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-diagnosis-section > h4 {
+  font-size: var(--ain-v2-title-size);
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-hypothesis-statement {
+  font-size: var(--ain-v2-answer-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-cause-rationale {
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-cause-limits,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-limitations {
+  font-size: var(--ain-v2-note-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-diagnosis-section .ain-reply-text p {
+  font-size: var(--ain-v2-answer-size);
+  line-height: 1.7;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-ai-details {
+  font-size: 13px;
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-coverage p {
+  font-size: var(--ain-v2-note-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-evidence-item strong {
+  font-size: 14px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-evidence-item p {
+  font-size: 13.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-recommendation h5 {
+  font-size: 15px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-recommendation > p,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-plan-list {
+  font-size: 14px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-extra-section h5 {
+  font-size: 14.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-result .ain-v2-extra .ain-reply-text p {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* 方案效果：标题、说明与表格的字号。 */
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-v2-plan-head h3,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan > h3 {
+  font-size: var(--ain-v2-title-size);
+  line-height: 1.45;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-v2-plan-head > span {
+  font-size: 12px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-v2-plan-single {
+  font-size: 13.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-v2-note {
+  font-size: var(--ain-v2-note-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-switch-label {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-switch-button {
+  font-size: 13.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-section-head > h4,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-diagnosis-section > h4 {
+  font-size: var(--ain-v2-title-size);
+  line-height: 1.4;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-section-index {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-section-aside {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-result-tag,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-goal-badge {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-verdict-text,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-action-summary {
+  font-size: var(--ain-v2-answer-size);
+  line-height: 1.65;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-label {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-label small {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-value {
+  font-size: 20px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-value > span:first-child {
+  font-size: 15px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-value small {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-arrow {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-kpi-foot {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-table {
+  font-size: 13.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-table thead th {
+  font-size: 12px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-table tbody th small,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-table td small {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-note {
+  font-size: var(--ain-v2-note-size);
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-notes {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-notes dd {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-toggle,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-link {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-tasks {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-basis-list dt {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-basis-list dd {
+  font-size: 13.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-empty-inline {
+  font-size: 13.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-diagnosis-section .ain-reply-text p {
+  font-size: var(--ain-v2-answer-size);
+  line-height: 1.7;
+}
+
+/* 问题研判页里的证据图标题与控制项同步放大，图表内部保持原渲染尺寸。 */
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-ai-subheading > h4 {
+  color: var(--ain-link);
+  font-size: var(--ain-v2-title-size, 17px);
+  font-weight: 700;
+  line-height: 1.45;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-ai-chart-actions .ain-button {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-ai-chart-controls label,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-ai-chart-controls select {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-ai-note {
+  font-size: var(--ain-v2-note-size, 13px);
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-slot-heading h2 {
+  font-size: 14px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3
+) .ain-ai-evidence.ain-v2-evidence .ain-slot-heading p {
+  font-size: 12.5px;
+}
+
+/* 深度分析复用标准方案交互时，方案标题、仿真配置、参数编辑与效果视图保持同一字号层级。 */
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-detail-head .ain-plan-detail-title > h3 {
+  font-size: 18px;
+  line-height: 1.4;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-estimate {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-object-note {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-detail-actions .ain-button {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-config-head {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-config .ain-button {
+  padding: 4px 9px;
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-config-badge {
+  font-size: 11.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-note,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-confirm,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-ok,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-error,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-more,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-history {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-sim-compare {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-field {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-field input,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-field select {
+  font-size: 13px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-field > span small,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-param-field > small {
+  font-size: 12px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-actions .ain-button,
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-section .ain-effect-tabs .ain-button {
+  font-size: 12.5px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-section .ain-slot-heading h2 {
+  font-size: 14px;
+}
+:is(
+  .ain-app.ain-shell .ain-tabbed-workbench .ain-workspace-panel.ain-ai-v3,
+  .history-page .history-diagnosis.ain-ai-v3
+) .ain-v2-plan .ain-plan-section .ain-slot-heading p {
+  font-size: 12.5px;
+}
+
+/* 标准方案的交互布局沿用深度分析方案页的满宽展示，不再收窄到标准页的 900px。 */
+.ain-app.ain-shell .ain-tabbed-workbench #ain-panel-plans .ain-v2-plan-interactive .ain-management-integrated {
+  max-width: none;
 }

@@ -39,7 +39,14 @@ import type { WorkspaceTab } from './WorkspacePresentationContext';
 import './WorkbenchTabs.css';
 import WorkspaceStageFooter from './WorkspaceStageFooter';
 import { useV2Analysis } from "../../v2/useV2Analysis";
-import type { AnalysisMode } from "../../v2/useV2Analysis";
+import type { AnalysisMode, V2SubmitOutcome } from "../../v2/useV2Analysis";
+import {
+  fallbackFromUnavailable,
+  fallbackFromV2Error,
+  fallbackFromV2Response,
+  FORECAST_FALLBACK_METHOD,
+  type V2Fallback,
+} from "../../v2/fallback";
 
 interface ReplaySource {
   status: "loading" | "ready" | "error";
@@ -64,22 +71,25 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const [rangeRetry, setRangeRetry] = useState(0);
   const [caseQuestion, setCaseQuestion] = useState("");
   const [analysisNotice, setAnalysisNotice] = useState<{ key: string; text: string }>({ key: "", text: "" });
+  const [analysisFallback, setAnalysisFallback] = useState<V2Fallback | null>(null);
+  const [forecastFallback, setForecastFallback] = useState<(V2Fallback & { key: string }) | null>(null);
   const [focus, setFocus] = useState<{ contextKey: string; id: string | null }>({ contextKey, id: null });
   const focusedApId = focus.contextKey === contextKey ? focus.id : null;
   const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
   const snapshotRef = useRef<AnalysisSnapshot | null>(null);
   const query = useNetworkQuery();
   const v2 = useV2Analysis();
-  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("v1");
+  // 深度分析是唯一入口；这个状态只记录当前结果展示来自深度链路还是自动降级链路。
+  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("v2");
   const [forecastTransfer, setForecastTransfer] = useState<{ key: string; handoff: ForecastHandoff; revision: number } | null>(null);
   // 预测研判交接后主时钟已固定在基准时刻，后台摘要不再重复请求同一快照，
   // 避免预测明细核查较慢时被同 ID 的新预览替换，导致 40903“预测快照已变化”。
   const forecastReviewActive = forecastTransfer?.key === contextKey;
   const forecast = useForecastPreview({ clock, config, readClock, summaryEnabled: !forecastReviewActive });
   const forecastReviewSequence = useRef(0);
-  const [forecastActivity, setForecastActivity] = useState({ key: '', pending: true, failed: false });
-  const reportForecastStatus = useCallback((key: string, pending: boolean, failed = false) =>
-    setForecastActivity({ key, pending, failed }), []);
+  const [forecastActivity, setForecastActivity] = useState({ key: '', pending: true, failed: false, reason: '' });
+  const reportForecastStatus = useCallback((key: string, pending: boolean, failed = false, reason = "") =>
+    setForecastActivity({ key, pending, failed, reason: failed ? reason : "" }), []);
   const [diagnosisHost, setDiagnosisHost] = useState<HTMLDivElement | null>(null);
   const [plansHost, setPlansHost] = useState<HTMLDivElement | null>(null);
   const [tabChoice, setTabChoice] = useState<{ context: string; analysis: string; tab: WorkspaceTab } | null>(null);
@@ -213,19 +223,35 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const displayedTime = formatReplayTime(selectedTime);
   const loading = source.status === "loading";
 
-  async function submitAnalysis(message: string, preserveDiagnosis = false, retry = false) {
+  async function submitAnalysis(
+    message: string,
+    preserveDiagnosis = false,
+    retry = false,
+    options: { forceStandard?: boolean } = {},
+  ) {
     let current = latest.current;
-    if (!message.trim() || current.locked || source.status !== "ready") return;
+    if (!message.trim() || source.status !== "ready") return;
+    if (current.locked && !options.forceStandard) return;
     // 用户要求：**有内容就能发**。跟随主时钟时在此自动固定时刻（无需先手动点固定），
     // 然后按冻结后的时刻取范围，保证"分析截至"等于用户点击瞬间。
     if (!current.locked && current.viewMode === "live") {
       act({ type: "freeze" });
       current = readClock();
     }
-    const useV2 = analysisMode === "v2"
-      && config.scenario === "校园"
+    // 深度分析是唯一入口；只有本问题在深度链路无法完成时才自动用标准链路重跑一次。
+    const deepMode = !options.forceStandard
+      && !preserveDiagnosis
+      && !retry
       && forecastTransfer?.key !== replayContextKey(current);
-    if (useV2) {
+    if (deepMode) {
+      setAnalysisFallback(null);
+      if (!v2Available) {
+        setAnalysisFallback(fallbackFromUnavailable(v2UnavailableReason));
+        setAnalysisMode("v1");
+        await submitAnalysis(message, false, false, { forceStandard: true });
+        return;
+      }
+      setAnalysisMode("v2");
       const key = replayContextKey(current);
       if (needsFutureForecast(message)) {
         const sentMasterTime = formatReplayTime(current.currentMs);
@@ -274,10 +300,23 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       act({ type: "lock", value: true });
       if (typeof document !== "undefined") requestAnimationFrame(() =>
         document.getElementById("ain-tab-diagnosis")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+      let outcome: V2SubmitOutcome;
       try {
-        await v2.submit(message, viewScope(config, current));
+        outcome = await v2.submit(message, viewScope(config, current));
+      } catch {
+        outcome = { status: "failed", error: "深度分析请求失败", errorKind: "unknown" };
       } finally {
         if (requestSerial.current === serial && replayContextKey(latest.current) === key) act({ type: "lock", value: false });
+      }
+      if (outcome.status === "cancelled") return;
+      if (requestSerial.current !== serial || replayContextKey(latest.current) !== key) return;
+      const fallback = outcome.status === "completed"
+        ? fallbackFromV2Response(outcome.response)
+        : fallbackFromV2Error(outcome.errorKind);
+      if (fallback) {
+        setAnalysisFallback(fallback);
+        setAnalysisMode("v1");
+        await submitAnalysis(message, false, false, { forceStandard: true });
       }
       return;
     }
@@ -396,7 +435,6 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       : "";
   const v2Available = !v2UnavailableReason;
   const v2Mode = analysisMode === "v2" && v2Available;
-  const effectiveAnalysisMode: AnalysisMode = v2Mode ? "v2" : "v1";
   useEffect(() => {
     if (analysisMode === "v2" && !v2Available) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -426,13 +464,17 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const forecastPending = Boolean(transferred && (forecastActivity.key !== forecastReviewKey || forecastActivity.pending));
   const forecastFailed = Boolean(transferred && forecastActivity.key === forecastReviewKey
     && !forecastActivity.pending && forecastActivity.failed);
-  const forecastEntryDisabled = clock.viewMode === "history" || source.status !== "ready" || clock.locked
-    || forecastPending || query.pending || v2.pending || loading
-    || (source.status === "ready" && !windowLoaded && !windowError);
-  const forecastEntryTitle = clock.viewMode === "history" ? "历史回顾期间不提供未来预测"
-    : forecastPending ? "正在研判预测风险，请稍候"
-    : source.status !== "ready" || clock.locked ? "当前暂不能查看未来预测"
-      : `查看频谱态势、未来风险及相关指标${forecastEntryTime ? `；最近预测基准：${forecastEntryTime}（北京时间），打开后更新` : "；尚未查询预测"}`;
+  const forecastUseV2 = Boolean(transferred && v2Available && forecastFallback?.key !== forecastReviewKey);
+  useEffect(() => {
+    if (!transferred || !forecastUseV2 || !forecastFailed) return;
+    // 预测深度链路失败后自动改用 V1 预测研判，和现有分析入口的降级策略保持一致。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setForecastFallback({
+      key: forecastReviewKey,
+      reason: forecastActivity.reason || "深度预测研判未完成",
+      method: FORECAST_FALLBACK_METHOD,
+    });
+  }, [transferred, forecastUseV2, forecastFailed, forecastReviewKey, forecastActivity.reason]);
 
   function askForecast(message: string): string {
     if (!transferred || forecastPending || source.status !== 'ready') return '预测研判尚未就绪，请稍后重试。';
@@ -452,7 +494,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         targetWindow: future.targetWindow,
         question: message,
         follow: false,
-        recordQuestion: effectiveAnalysisMode !== 'v2',
+        recordQuestion: !forecastUseV2,
       });
       return '';
     }
@@ -563,12 +605,12 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
   const v2StageGuidance = activeTab === 'data'
     ? hasV2Analysis
       ? '深度分析已开始，可切到“问题研判”查看结论与关键数据。'
-      : '在右侧 AI 网络助手中选择深度分析并输入问题。'
+      : '在右侧 AI 网络助手中输入问题。'
     : activeTab === 'diagnosis'
       ? v2.pending
         ? '正在深入核查关键数据和证据，完成后展示结论。'
         : v2.error
-          ? '深度分析未完成，可重试或切换到标准分析。'
+        ? '深度分析未完成。'
           : v2.result && !(v2.result.code === 0 && v2.result.data?.status === "success")
             ? '本次分析未通过核对；可调整问题或时间范围后重试，不会自动切换分析方式。'
             : v2VerdictStatus === "insufficient_data"
@@ -581,8 +623,8 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         : v2.error
           ? '深度分析未完成，暂未生成方案说明。'
           : v2VerdictStatus === "insufficient_data"
-            ? '数据不足，未生成候选方案；可调整时间范围后重试或使用标准分析。'
-            : '可查看结构化候选方案、处理建议与限制；参数调整和仿真交互请使用标准分析。';
+            ? '数据不足，未生成候选方案；请调整时间范围或查询对象后重试。'
+            : '可查看结构化候选方案、调整参数并评估预期效果；修改参数后需重新评估。';
   const forecastStageGuidance = activeTab === 'data'
     ? (forecastPending ? '预测研判已开始，可切到“问题研判”查看结论与预测图表。' : '可切到“问题研判”查看结论、预测图表与方案说明。')
     : activeTab === 'diagnosis'
@@ -595,24 +637,18 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         ? '正在研判所选预测风险，方案将在结果返回后展示。'
         : forecastFailed
           ? '预测研判未完成，暂未生成预测方案。'
-          : '可查看预测候选方案；效果按历史基线仿真估算，不是未来实测，调参与仿真交互请使用标准分析。';
+          : '可查看预测候选方案；效果按历史基线仿真估算，不是未来实测。';
   const stageGuidance = transferred ? forecastStageGuidance : v2Mode ? v2StageGuidance : v1StageGuidance;
-  function changeAnalysisMode(mode: AnalysisMode) {
-    if (mode === "v2" && !v2Available) return;
-    setAnalysisMode(mode);
-    setAnalysisNotice({ key: contextKey, text: "" });
-  }
-  // 预测研判沿用当前分析模式：标准分析走 V1，深度分析走 V2 预测接口。
+  // 预测研判默认复用 V2 预测接口；结构不满足或自动降级后改走 V1。
   // 只在预测移交仍属于当前查看上下文时渲染，避免旧风险结果出现在新上下文。
   const forecastReview = transferred
-    ? (effectiveAnalysisMode === "v2"
+    ? (forecastUseV2
       ? <ForecastV2Review
         key={forecastReviewKey}
         reviewKey={forecastReviewKey}
         onStatusChange={reportForecastStatus}
         handoff={transferred}
         onOpenForecast={() => forecast.open()}
-        onSwitchToV1={() => changeAnalysisMode("v1")}
       />
       : <ForecastReview
         key={forecastReviewKey}
@@ -621,6 +657,14 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         handoff={transferred}
       />)
     : undefined;
+  const forecastFallbackNotice = transferred
+    ? (forecastFallback?.key === forecastReviewKey
+      ? forecastFallback
+      : !v2Available
+        ? { ...fallbackFromUnavailable(v2UnavailableReason), method: FORECAST_FALLBACK_METHOD }
+        : null)
+    : null;
+  const visibleFallback = transferred ? forecastFallbackNotice : analysisFallback;
 
   return <WorkspacePresentationContext.Provider value={{ diagnosisHost, plansHost }}>
   <main className="ain-workbench ain-tabbed-workbench">
@@ -628,9 +672,7 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       <p>主时钟支持暂停与继续，固定查看时刻研判原因与处理方案。</p></div>
       <span className="ain-source-badge">历史数据回放</span></div>
 
-    <ReplayControls state={clock} act={act} loading={loading} buffering={buffering} onReload={reloadSource} config={config}
-      forecast={{ label: forecastEntryLabel, count: forecastEntryCount, disabled: forecastEntryDisabled,
-        title: forecastEntryTitle, onOpen: () => forecast.open() }} />
+    <ReplayControls state={clock} act={act} loading={loading} buffering={buffering} onReload={reloadSource} config={config} />
 
     <section className="ain-workspace-results" aria-label="数据与分析工作区">
       <div className="ain-workspace-tabs" role="tablist" aria-label="工作区内容" onKeyDown={event => {
@@ -695,11 +737,11 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
     </section>
         <section id="ain-panel-diagnosis" className="ain-workspace-panel ain-ai-v3" role="tabpanel" aria-labelledby="ain-tab-diagnosis" hidden={activeTab !== 'diagnosis'}>
           {hasAnalysis
-            ? <AnalysisContextBanner context={analysisContext} section="问题研判" status={analysisStatus} />
+            ? <AnalysisContextBanner context={analysisContext} section="问题研判" status={analysisStatus} fallback={visibleFallback} />
             : <div className="ain-workspace-empty">
               {v2Mode ? <>
                 <h2>开始深度分析</h2>
-                <p>在 AI 网络助手中选择“深度分析”并输入问题。这里会展示研判结论、关键数据和原因限制。</p>
+                <p>在 AI 网络助手中输入问题。这里会展示研判结论、关键数据和原因限制。</p>
               </> : <>
                 <h2>从一个网络问题开始</h2>
                 <p>在 AI 网络助手中选择示例或输入问题。发送后，这里会展示研判结论、判断依据和相关图表。</p>
@@ -710,11 +752,11 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
         </section>
         <section id="ain-panel-plans" className="ain-workspace-panel ain-ai-v3" role="tabpanel" aria-labelledby="ain-tab-plans" hidden={activeTab !== 'plans'}>
           {hasAnalysis
-            ? <AnalysisContextBanner context={analysisContext} section="方案效果" status={analysisStatus} />
+            ? <AnalysisContextBanner context={analysisContext} section="方案效果" status={analysisStatus} fallback={visibleFallback} />
             : <div className="ain-workspace-empty">
               {v2Mode ? <>
                 <h2>完成深度分析后查看方案</h2>
-                <p>深度分析生成的方案说明会显示在这里；需要结构化候选方案和仿真对比时，可使用标准分析。</p>
+                <p>深度分析生成的候选方案会显示在这里；可调整参数并评估预期效果。</p>
                 <button type="button" className="ain-button ain-primary" onClick={focusQuestion}>去提问</button>
               </> : <>
                 <h2>完成研判后比较方案</h2>
@@ -728,12 +770,12 @@ export default function WorkbenchPage({ config = REPLAY_CONFIG }: { config?: Rep
       </div>
       <WorkspaceStageFooter tab={activeTab} guidance={stageGuidance} onSelectTab={selectTab} onAsk={focusQuestion} />
     </section>
-    <QueryPanel analysisMode={effectiveAnalysisMode} onAnalysisModeChange={changeAnalysisMode} v2={v2} v2Available={v2Available} v2UnavailableReason={v2UnavailableReason}
+    <QueryPanel analysisMode={v2Mode ? "v2" : "v1"} activeTab={activeTab} v2={v2}
       prefillQuestion={caseQuestion} analysisNotice={analysisNotice.key === contextKey ? analysisNotice.text : ""} referenceControls={<ReferenceWindowControls key={contextKey} state={clock} act={act} scope={scope} disabled={loading || Boolean(source.error)} />} query={visibleQuery} scenario={config.scenario} window={scope}
       onOpenForecast={() => forecast.open()} forecastDisabled={source.status !== "ready" || clock.locked}
       forecastLabel={forecastEntryLabel} forecastAlertCount={forecastEntryCount} forecastResultTime={forecastEntryTime}
       forecastReview={forecastReview}
-      forecastContext={transferred ?? undefined} forecastPending={forecastPending} forecastFailed={forecastFailed}
+      forecastContext={transferred ?? undefined} forecastPending={forecastPending}
       onForecastQuestion={askForecast} onLeaveForecast={leaveForecast}
       disabled={!data?.metrics.length || loading || Boolean(source.error)} data={data}
       spatial={visibleSpatial.data} spatialPending={visibleSpatial.loading} spatialError={visibleSpatial.error}

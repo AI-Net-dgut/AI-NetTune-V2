@@ -52,11 +52,11 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   box-sizing: border-box;
-  /* 用户要求：不要在多块内容之间留下大段空白。
-     面板按固定间距从上往下紧凑排布，内容超出时在卡片内滚动。 */
+  /* 下方说明保持折叠时，纵向分散内容，避免卡片底部留下大片空白；
+     内容超出时仍由卡片自身滚动。 */
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: space-between;
   gap: 8px;
 }
 /* 内容超长时不要把各块压缩（否则输入框会被挤扁），交给卡片自身滚动。
@@ -241,5 +241,31 @@
     max-height: none;
     min-height: 0;
     align-self: stretch;
+  }
+}
+
+/* 用户在横向对比卡片中移除了底部 UE 按钮后，图表应撑满固定卡片高度，不能留下空白。 */
+@media (min-width: 1025px) {
+  .ain-app.ain-shell .ain-workbench .ain-ue-comparison {
+    display: flex;
+    flex-direction: column;
+  }
+  .ain-app.ain-shell .ain-workbench .ain-ue-comparison-charts {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  .ain-app.ain-shell .ain-workbench .ain-ue-comparison-chart {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+  }
+  .ain-app.ain-shell .ain-workbench .ain-ue-comparison-chart .ain-slot-heading { flex: 0 0 auto; }
+  .ain-app.ain-shell .ain-workbench .ain-ue-comparison-chart .ain-echart {
+    flex: 1 1 auto;
+    height: auto !important;
+    min-height: 0;
   }
 }

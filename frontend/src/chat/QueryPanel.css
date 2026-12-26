@@ -18,6 +18,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
 }
 .ain-ai-v3 .ain-ai-heading-title { justify-content: flex-start; }
+.ain-ai-v3 .ain-ai-heading-title { align-items: flex-start; }
 .ain-app.ain-shell .ain-workbench .ain-ai-v3 .ain-ai-heading h2 { margin: 0; color: #184f91; font-size: 18px; }
 .ain-ai-v3 .ain-ai-heading p { margin-top: 4px; color: #617992; font-size: 12px; line-height: 1.6; }
 .ain-ai-v3 .ain-ai-symbol {

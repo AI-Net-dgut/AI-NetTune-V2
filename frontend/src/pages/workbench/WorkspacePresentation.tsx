@@ -9,8 +9,9 @@ export interface AnalysisContext {
   anomalyScope?: 'window' | 'hour' | 'none';
   selectedRisk?: string;
 }
-export function AnalysisContextBanner({ context, section, status }: {
+export function AnalysisContextBanner({ context, section, status, fallback }: {
   context: AnalysisContext; section: '问题研判' | '方案效果'; status?: 'pending' | 'error';
+  fallback?: { reason: string; method: string } | null;
 }) {
   const label = { current: '现存问题分析', history: '现存问题分析 · 历史回顾', forecast: '预测分析', mixed: '现存研判 + 预测分析' }[context.kind];
   const showRange = context.kind === 'forecast' || context.kind === 'mixed';
@@ -22,6 +23,9 @@ export function AnalysisContextBanner({ context, section, status }: {
       </span>}
       <small>{context.history.scenario} · 北京时间</small></div>
     {context.question && <p className="ain-workspace-question">{context.question}</p>}
+    {fallback && <p className="ain-workspace-fallback" role="status">
+      已自动降级为{fallback.method}（原因：{fallback.reason}）。
+    </p>}
     {hasMeta && <dl>
       {showRange && <div><dt>{context.kind === 'forecast' ? '参考历史' : '分析数据'}</dt><dd>{context.history.start} — {context.history.end}</dd></div>}
       {context.baseTime && <div><dt>预测基准</dt><dd>{context.baseTime}</dd></div>}

@@ -15,6 +15,7 @@ import { goalLabels } from '../services/userExperience';
 import { displayMetric } from '../services/metrics';
 import V2Result from '../v2/V2Result';
 import V2Plan from '../v2/V2Plan';
+import { uniquePlanCandidates } from '../v2/planCandidates';
 import V2ForecastCharts from '../v2/V2ForecastCharts';
 import './HistoryPage.css';
 
@@ -357,7 +358,7 @@ function V2RecordDetails({ entry }: { entry: QuestionEntry }) {
     : record.status === 'cancelled' ? '已中断' : '';
   const successful = Boolean(response && response.code === 0 && data?.status === 'success');
   const insufficient = data?.presentation?.verdict?.status === 'insufficient_data';
-  const planCount = Array.isArray(data?.plans) ? data.plans.length : 0;
+  const planCount = Array.isArray(data?.plans) ? uniquePlanCandidates(data.plans).length : 0;
   return <>
     <header className="history-question-heading">
       <div className="history-question-tags">
@@ -413,6 +414,7 @@ function V2RecordDetails({ entry }: { entry: QuestionEntry }) {
               requestId: 0,
             }}
             variant={forecast ? 'forecast' : 'analysis'}
+            embedded
           />
         </div>
       </section>

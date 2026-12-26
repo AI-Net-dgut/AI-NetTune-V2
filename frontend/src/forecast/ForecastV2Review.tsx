@@ -2,8 +2,9 @@ import { record } from "../history/store";
 import { useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { WorkspacePresentationContext } from "../pages/workbench/WorkspacePresentationContext";
-import { analyzeV2Forecast } from "../v2/api";
+import { analyzeV2Forecast, V2RequestError } from "../v2/api";
 import type { V2Response } from "../v2/contract";
+import { fallbackFromForecastError, fallbackFromForecastResponse } from "../v2/fallback";
 import V2ForecastCharts from "../v2/V2ForecastCharts";
 import V2Plan from "../v2/V2Plan";
 import V2Result from "../v2/V2Result";
@@ -24,13 +25,11 @@ export default function ForecastV2Review({
   reviewKey = "",
   onStatusChange,
   onOpenForecast,
-  onSwitchToV1,
 }: {
   handoff: ForecastHandoff;
   reviewKey?: string;
-  onStatusChange?: (key: string, pending: boolean, failed?: boolean) => void;
+  onStatusChange?: (key: string, pending: boolean, failed?: boolean, reason?: string) => void;
   onOpenForecast?: () => void;
-  onSwitchToV1?: () => void;
 }) {
   const workspace = useContext(WorkspacePresentationContext);
   const [attempt, setAttempt] = useState(0);
@@ -95,7 +94,7 @@ export default function ForecastV2Review({
       });
       if (!active) return;
       setState({ pending: false, response, error: "" });
-      onStatusChange?.(reviewKey, false, !success);
+      onStatusChange?.(reviewKey, false, !success, success ? undefined : fallbackFromForecastResponse(response)?.reason);
     }).catch(reason => {
       const error = reason instanceof Error ? reason.message : "预测研判失败，请稍后重试。";
       record({
@@ -111,7 +110,8 @@ export default function ForecastV2Review({
       });
       if (!active) return;
       setState({ pending: false, response: null, error });
-      onStatusChange?.(reviewKey, false, true);
+      const kind = reason instanceof V2RequestError ? reason.kind : "unknown";
+      onStatusChange?.(reviewKey, false, true, fallbackFromForecastError(kind)?.reason);
     });
     return () => {
       active = false;
@@ -158,7 +158,7 @@ export default function ForecastV2Review({
           <p>{state.error}</p>
         </div>
       )}
-      {response && <V2Result result={response} variant="forecast" onSwitchToV1={onSwitchToV1} />}
+      {response && <V2Result result={response} variant="forecast" />}
       {response && success && !insufficient && <V2ForecastCharts charts={charts} />}
       {response && success && !insufficient && charts.length === 0 && (
         <p className="ain-v2-note" role="note">本次研判未返回预测图表；未用历史实测图替代。</p>
@@ -184,10 +184,10 @@ export default function ForecastV2Review({
       )}
       {workspace?.plansHost
         ? createPortal(
-          <V2Plan view={planView} variant="forecast" onSwitchToV1={onSwitchToV1} />,
+          <V2Plan view={planView} variant="forecast" />,
           workspace.plansHost,
         )
-        : <V2Plan view={planView} variant="forecast" onSwitchToV1={onSwitchToV1} />}
+        : <V2Plan view={planView} variant="forecast" />}
     </article>
   );
 }
