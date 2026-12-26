@@ -94,6 +94,16 @@ const componentRequire = id => {
 };
 const V2Result = loadTsx('src/v2/V2Result.tsx', componentRequire).default;
 const V2Plan = loadTsx('src/v2/V2Plan.tsx', componentRequire).default;
+const analysisText = loadTs('src/chat/analysisText.ts', failRequire);
+const userExperience = loadTs('src/services/userExperience.ts', failRequire);
+const standardComponentRequire = id => {
+  if (id === './analysisText') return analysisText;
+  if (id === './AnalysisNarrative') return replyStub;
+  if (id === '../services/userExperience') return userExperience;
+  if (id === './DiagnosisDetail.css' || id === '../v2/V2Result.css') return {};
+  return reactRequire(id);
+};
+const StandardNarrativeResult = loadTsx('src/chat/StandardNarrativeResult.tsx', standardComponentRequire).default;
 const chartPaletteStub = {
   dark: false,
   canvas: '#fff',
@@ -1291,6 +1301,49 @@ function makeApi(fetchImpl) {
   assert.match(historySearch, /ap-01 弱覆盖/);
   assert.match(historySearch, /rsrp 均值/);
   assert.match(historySearch, /调整 ap-01 倾角/);
+
+  // 标准链路回退的主结果也使用 V2 卡片层级，不再回落到单独的“AI 回答”长卡片。
+  const standardMarkup = renderToStaticMarkup(React.createElement(StandardNarrativeResult, {
+    result: {
+      reply: '整窗体验未达目标。',
+      answerLlm: [
+        '【结论】整窗体验未达目标。',
+        '【依据】SINR<5 dB 的有效采样越阈占比偏高。',
+        '【方案】优先评估下调天线下倾角。',
+        '预计效果：预计吞吐提升但仍未达到 10% 目标。',
+        '前提与风险：效果为经验估计，需现场复测。',
+      ].join('\n\n'),
+      answerCheck: { ok: true, violations: [], source: 'llm' },
+      intent: 'user_experience',
+      scope: { scenario: '校园', start: '2026-01-02 13:00:00', end: '2026-01-02 14:00:00' },
+      diagnosis: null,
+      chart: null,
+      subject: { type: 'user', id: 'UE-03', servingAps: ['AP-01', 'AP-02'], primaryAp: 'AP-01', samples: 60 },
+      userAssessment: {
+        dataStatus: 'ready',
+        windowAssessment: 'exceeded',
+        endState: 'warning',
+        policy: { version: 'v2', source: '项目暂定经验门槛，未进行实网标定。', badShareLimit: 0.1, persistentMinutes: 5 },
+        checks: [],
+        anomalySpans: [],
+      },
+      plans: [{
+        id: 'PLAN-1',
+        name: '下调天线下倾角',
+        goal: { status: 'pending', baseline: 34.7, percent: 10, target: 38.2, predicted: null, gap: null, improvementPct: null },
+      }],
+    },
+  }));
+  assert.match(standardMarkup, /UE-03 · 目标评估/);
+  assert.match(standardMarkup, /指标规则研判 · 数字已核对/);
+  assert.match(standardMarkup, /整窗体验未达目标/);
+  assert.match(standardMarkup, /判断依据/);
+  assert.match(standardMarkup, /处理建议/);
+  assert.match(standardMarkup, /处理与预估/);
+  assert.match(standardMarkup, /原因与限制/);
+  assert.equal((standardMarkup.match(/ain-diagnosis-section /g) || []).length, 4);
+  assert.doesNotMatch(standardMarkup, /回答由大模型生成/);
+  assert.doesNotMatch(standardMarkup, /切换到标准分析/);
 
   const historyFailureMarkup = renderToStaticMarkup(React.createElement(V2Result, { result: rejected }));
   assert.match(historyFailureMarkup, /已隐藏回答/);

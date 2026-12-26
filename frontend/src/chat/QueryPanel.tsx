@@ -1,4 +1,3 @@
-import { endStateLabels, windowAssessmentLabels } from '../services/userExperience';
 import type { ReactNode } from "react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from 'react-dom';
@@ -12,7 +11,8 @@ import { fetchAnomalyPlans, scopeLabel } from "../services/backend";
 import ManagementModule from "../components/management/ManagementModule";
 import ForecastComparePanel from "../components/charts/ForecastComparePanel";
 import type { ManagementHandle } from "../components/management/preparePlan";
-import DiagnosisReply, { ReplyText } from "./DiagnosisAnswer";
+import DiagnosisReply from "./DiagnosisAnswer";
+import StandardNarrativeResult from "./StandardNarrativeResult";
 import DiagnosisCharts from "./DiagnosisCharts";
 import UserTrendChart from "./UserTrendChart";
 import { userMetricForEvidence } from "./causeEvidence";
@@ -300,34 +300,15 @@ export default function QueryPanel({ analysisMode, v2,
           {analysisMismatch && <p className="ain-ai-warning">研判范围与已加载数据不同，原研判的证据图与方案暂不可采用；请切回对应范围或重新分析。</p>}
           {userMismatch && <p className="ain-ai-warning">用户分析范围与当前数据不同，已暂停显示证据图；请切回对应范围或重新分析。</p>}
           {!query.pending && !query.error && result && !result.diagnosis && <div className="ain-ai-tool-reply">
-            {/* 用户级分析：先说清"分析对象是谁、方案落在哪"，否则方案里出现 AP-01 会像答非所问 */}
-            {result.userAssessment && <div className="ain-ai-result-scope" role="note">
-              <p>{windowAssessmentLabels[result.userAssessment.windowAssessment]}；{endStateLabels[result.userAssessment.endState]}。</p>
-              <p>{result.userAssessment.policy.source}</p>
-            </div>}
-            {result.subject && (
-              <p className="ain-ai-result-scope">
-                分析对象：<strong>用户 {result.subject.id}</strong>（{result.subject.samples} 条采样；
-                接入过 {result.subject.servingAps.join("、") || "未知 AP"}；
-                主服务 AP：<strong>{result.subject.primaryAp ?? "未判定"}</strong>）
-                {result.plans?.length ? "；下方方案以该 AP 为落点" : ""}
-              </p>
-            )}
-            {result.subject && <div className="ain-answer-evidence-links" aria-label="判断依据的数据图入口">
-              <button type="button" className="ain-ai-text-button" onClick={() => setEvidenceSelection(previous => ({ id: (previous?.id ?? 0) + 1, view: 'trend', objectId: result.subject!.id, metric: 'rsrpDbm', diagnosisId: query.diagnosisId, requestId: query.requestId }))}>查看信号证据图</button>
-              <button type="button" className="ain-ai-text-button" onClick={() => setEvidenceSelection(previous => ({ id: (previous?.id ?? 0) + 1, view: 'trend', objectId: result.subject!.id, metric: 'throughputMbps', diagnosisId: query.diagnosisId, requestId: query.requestId }))}>查看体验证据图</button>
-              <button type="button" className="ain-ai-text-button" onClick={() => setEvidenceSelection(previous => ({ id: (previous?.id ?? 0) + 1, view: 'connections', objectId: result.subject!.id, diagnosisId: query.diagnosisId, requestId: query.requestId }))}>查看连接证据图</button>
-            </div>}
-            {/* 工具回复的 AI 版本（KPI/拓扑/预测等）：通过校验才显示，否则显示模板文案。
-                之前只有"故障研判"有 AI 标记，KPI 类回复全是模板，看起来像没用大模型。 */}
-            {result.answerLlm && result.answerCheck?.ok
-              ? <div className="ain-diagnosis-prose ain-ai-answer">
-                <div>
-                  <h4><span className="ain-ai-chip" aria-hidden="true">AI</span>回答由大模型生成 · 数字已核对</h4>
-                  <p>{result.answerLlm}</p>
-                </div>
-              </div>
-              : <ReplyText text={result.reply} />}
+            <StandardNarrativeResult
+              result={result}
+              onEvidence={selection => setEvidenceSelection(previous => ({
+                ...selection,
+                id: (previous?.id ?? 0) + 1,
+                diagnosisId: query.diagnosisId,
+                requestId: query.requestId,
+              }))}
+            />
             {result.answerCheck && !result.answerCheck.ok && (result.answerCheck.violations?.length ?? 0) > 0 && (
               <details className="ain-ai-details">
                 <summary>为什么这段不是大模型写的（已回退模板）</summary>
@@ -485,12 +466,12 @@ export default function QueryPanel({ analysisMode, v2,
         aria-label={forecastMode ? "继续提问所选预测风险" : "输入你的网络问题"}
         placeholder={forecastMode ? "例如：这条预测风险为什么会发生？有哪些预防方案？" : "例如：先看看校园整网信号指标，再判断是否存在故障。"}
         onChange={event => { setSendNotice(""); setDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 100)}px`; }} onKeyDown={event => {
-          if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault(); send();
           }
         }} /><button type="submit" className="ain-button ain-primary" disabled={sendBlocked || (!forecastMode && currentEmpty) || !draft.trim()}>
           {activePending || forecastPending ? "分析中…" : "发送"}</button></div>
-      <div className="ain-query-input-meta"><span>{forecastMode ? "继续分析所选预测风险 · Ctrl / Cmd + Enter" : "深度分析 · 校园单窗口 · Ctrl / Cmd + Enter"}</span><span>{draft.length}/1000</span></div>
+      <div className="ain-query-input-meta"><span>{forecastMode ? "继续分析所选预测风险 · Enter 发送 · Shift + Enter 换行" : "深度分析 · 校园单窗口 · Enter 发送 · Shift + Enter 换行"}</span><span>{draft.length}/1000</span></div>
     </form>
     {forecastMode && <p className="ain-forecast-task-note">本次提问针对所选预测风险；查看当前或历史问题，请先退出预测。</p>}
     {sendNotice && <p className="ain-ai-warning" role="status">{sendNotice}</p>}
