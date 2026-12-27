@@ -81,9 +81,20 @@ def diagnosis_band_value(row, key, ap):
     detail = d.get("detail") or {}
     scope = _get(d, "query_ref.ap_id")
     if (not isinstance(detail, dict) or detail.get("anomaly_scope") != "window"
-            or not isinstance(scope, str) or not ap or scope.upper() != ap.upper()
-            or (detail.get("ap_filter") not in (None, scope))):
+            or not ap):
         return None
+    # 定向研判（带 ap_id）时，请求对象必须与句内 AP 一致。
+    # 整网研判（不带 ap_id）时，只有异常对象唯一且就是句内 AP，才允许把整窗证据归到该 AP。
+    if isinstance(scope, str) and scope:
+        if scope.upper() != ap.upper() or (detail.get("ap_filter") not in (None, scope)):
+            return None
+    else:
+        affected = detail.get("affected_aps")
+        if (detail.get("ap_filter") is not None
+                or not isinstance(affected, list) or len(affected) != 1
+                or not isinstance(affected[0], str)
+                or affected[0].upper() != ap.upper()):
+            return None
     item = _one(detail.get("kpi_evidence"), "metric", key)
     value = item.get("avg_value")
     return value if type(value) is int and value >= 0 and item.get("status") == "异常" else None

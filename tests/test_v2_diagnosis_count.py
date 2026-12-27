@@ -112,6 +112,25 @@ class DiagnosisCount(unittest.TestCase):
         d["data"]["detail"]["anomaly_scope"]="hour"
         self.assertEqual(check_metrics(COUNT,[d])["status"],"failed")
 
+    def test_whole_network_unique_affected_ap(self):
+        # 整网研判（未传 ap_id）的唯一异常对象是 AP-01 时，允许引用该 AP 的整窗越阈频段数。
+        base = {"data_status":"ok","query_ref":{"ap_id":None},"detail":{
+            "anomaly_scope":"window","ap_filter":None,"affected_aps":["AP-01"],
+            "kpi_evidence":[{"metric":"spectrum_power_bands","avg_value":50,
+                             "threshold":40,"status":"异常"}]}}
+        row = {"evidence_id":"E001","tool_name":"fault_diagnosis","status":"success","data":base}
+        text = "AP-01 功率越阈频段最大数 50 个 E001。"
+        self.assertEqual(check_metrics(text,[row])["status"],"passed")
+        # 句内对象与唯一异常 AP 不一致，仍拒绝。
+        self.assertEqual(check_metrics("AP-02 功率越阈频段最大数 50 个 E001。",[row])["status"],"failed")
+        # 多个 AP 同时异常时，不能把整网证据归到某一个 AP。
+        base["detail"]["affected_aps"] = ["AP-01", "AP-02"]
+        self.assertEqual(check_metrics(text,[row])["status"],"failed")
+        # 带 ap_filter 却不是定向 query_ref，口径不一致，拒绝。
+        base["detail"]["affected_aps"] = ["AP-01"]
+        base["detail"]["ap_filter"] = "AP-01"
+        self.assertEqual(check_metrics(text,[row])["status"],"failed")
+
 
 if __name__=="__main__":
     unittest.main()
