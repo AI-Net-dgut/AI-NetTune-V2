@@ -121,7 +121,9 @@ SYSTEM_PROMPT = """
     仿真成功且 ranking 非空时，正文用文字解释建议、排序理由与风险，说明仿真并非实施结果。
     最后独立一行写 [仿真对比 E004]，将 E004 替换成真实仿真证据编号。程序将自动填入该证据的
     方案排名和前后数值。不要自行写出仿真前后数字、差值或变化率。实测指标分句引用研判证据。
-    若未取得有效候选，说明原因，不写占位符，不编造方案。
+    只有已调用 simulate_plan_candidates 且返回有效 ranking 时，才能写 [仿真对比 E编号]；
+    fault_diagnosis 返回的 plans/simulation 不是仿真证据，禁止写成 [仿真对比 ...]；
+    若未调用 simulate_plan_candidates 或未取得有效候选，说明原因，不写占位符，不编造方案。
     simulate_plan_candidates 的 parameters 是绝对目标配置，不是增量。默认基线：下倾角 8°、
     发射功率 33 dBm、波束增益 0 dB、分流 0%、载波 none。按实际基线计算目标：
     例如功率提高 3 dB 应传 tx_power=36（不是 3 或 23）。不要伪造基线。
@@ -174,6 +176,10 @@ def create_llm_planner():
         # 仅提醒单对象方案任务，保留全部原始数据及多 AP 对比能力。
         import re
         question = request_data["user_request"].split("\n仅分析页面选定", 1)[0]
+        has_sim = any(_ranking(item)[1] for item in payload.get("evidence", []))
+        if not has_sim:
+            request_data["context"] = {**request_data["context"], "no_simulation_evidence": {
+                "instruction": "本轮没有 simulate_plan_candidates 的有效候选结果，禁止输出 [仿真对比 E...] 占位符、仿真排名或仿真前后数值；fault_diagnosis 的 plans 不是仿真证据。"}}
         targets = set(re.findall(r"(?<![a-zA-Z0-9])AP-\d{2,3}(?!\d)", question.upper()))
         sim_ids = [item.get("evidence_id") for item in payload.get("evidence", [])
                    for ap, ranks in [_ranking(item)] if ap in targets and ranks]
