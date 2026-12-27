@@ -78,7 +78,7 @@ def _structured(item, metric, period, stat, ap):
                 yield entry.get(stat), f"{period}.metrics.{key}.{stat}"
     elif stat == "mean" and tool == "run_registered_test":
         hyp = data.get("hypothesis") or {}
-        if hyp.get("verifiable") is False or hyp.get("status") not in ("supported", "refuted"):
+        if hyp.get("verifiable") is False or hyp.get("status") not in ("supported", "refuted", "inconclusive"):
             return
         for key, value in (hyp.get("metrics") or {}).items():
             if key.endswith("_avg") and _NAMES.get(key[:-4]) == metric:
@@ -141,7 +141,7 @@ def _registered_display_sources(values, ids, records, ap, period, stat, number):
     if (query.get("ap_id") != ap or query.get("user_id") or params.get("user_id")
             or params.get("ap_id") != ap or hyp.get("object") != ap
             or hyp.get("verifiable") is not True
-            or hyp.get("status") not in ("supported", "refuted")
+            or hyp.get("status") not in ("supported", "refuted", "inconclusive")
             or hyp.get("superseded_by")
             or data.get("range_notice")
             or not query.get("start_time") or not query.get("end_time")
